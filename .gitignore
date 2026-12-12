@@ -1,0 +1,10 @@
+*
+!/.gitignore
+!/AGENTS.md
+!/PLAN.md
+!/fx.py
+!/test_fx.py
+!/.github/
+!/.github/workflows/
+!/.github/workflows/manual.yml
+HANDOFF.local.md
