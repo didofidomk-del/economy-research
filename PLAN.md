@@ -15,11 +15,11 @@ Python 3.14 표준 라이브러리만 사용한다. 저장소 루트에서 실�
 - fx.sqlite3의 rates는 계열·관측일·수정 차수별로 값을 보존한다. collected_at은 해당 버전을 최초 수집한 시각이다. summary.json은 최신 응답의 유효 관측 두 건으로 증감률을 계산한다. 한국 날짜 기준 7일 초과를 임시 지연 기준으로 사용한다.
 - 운영 전 ECOS 장기 정정분 재조회와 출처별 휴일·공표 주기를 반영한다. DB 커밋 후 JSON 교체 실패에 대비해 두 파일을 묶은 버전 검증을 추가한다.
 
-## 2. 원격 수동 검증 · 워크플로 작성 및 전용 Drive 폴더 8개 생성 완료
+## 2. 원격 수동 검증 · Ubuntu 수동 실행 통과
 
-1. 공개 파일과 이력의 비밀 정보 검사를 마친 뒤 독립 GitHub 저장소 economy-research에서 Ubuntu 수동 워크플로를 실행한다. 현재는 합성 테스트 및 공개 샘플 수집만 수행하며 결과는 러너에서 폐기한다.
-2. 경제 전용 Google Cloud 프로젝트와 Drive API OAuth를 구성한다. rclone으로 Economy Research 아래 DB, Raw, News, Research, Reports, Charts, Archive, Logs를 분리한다. 대용량 원자료에 한해 Parquet을 검토한다.
-3. 시험 파일 업로드와 재다운로드 후 SHA-256을 대조한다. DB와 요약을 버전별로 올리고 무결성과 해시 검증 후 최신 버전을 전환한다. 실패 주입 후 직전 버전 복구까지 확인한다.
+1. 공개 파일과 이력을 점검한 뒤 [첫 Ubuntu 실행](https://github.com/didofidomk-del/economy-research/actions/runs/49042404976)에서 커밋 7d607ba의 자동 테스트 5건과 두 출처의 샘플 수집이 통과했다. 현재는 합성 테스트 및 공개 샘플 수집만 수행하며 결과는 러너에서 폐기한다.
+2. Drive 하위 폴더 8개 생성과 커넥터를 통한 시험 텍스트의 SHA-256 대조를 완료했다. 경제 전용 Google Cloud 프로젝트와 Drive API OAuth 구성은 남아 있다. rclone으로 Economy Research 아래 DB, Raw, News, Research, Reports, Charts, Archive, Logs를 분리한다. 대용량 원자료에 한해 Parquet을 검토한다.
+3. Actions에서 rclone으로 시험 파일 업로드와 재다운로드 후 SHA-256을 대조한다. DB와 요약을 버전별로 올리고 무결성과 해시 검증 후 최신 버전을 전환한다. 실패 주입 후 직전 버전 복구까지 확인한다.
 
 ## 3. 무인 운영과 백업 · 대기
 
