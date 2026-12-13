@@ -11,6 +11,7 @@ from urllib.parse import quote
 
 import desk
 import korea
+import markets
 import fx
 import sources
 
@@ -136,12 +137,14 @@ def export(folder,out,first,last):
         raise ValueError("Unverified snapshot")
     with closing(sqlite3.connect((folder/"fx.sqlite3").resolve().as_uri()+"?mode=ro",uri=True)) as db:
         detail={}
-        catalog=list(inventory(db,json.loads((folder/"coverage.json").read_bytes()),
+        coverage=json.loads((folder/"coverage.json").read_bytes())
+        catalog=list(inventory(db,coverage,
                                json.loads((folder/"summary.json").read_bytes()),detail))
         annual=annual_rows(db,first,last)
+        out.mkdir(parents=True,exist_ok=True)
+        markets.export(db,out,coverage)
         blanks=db.execute("""SELECT code,path,period,cycle,revision,collected,url
             FROM ecos_current WHERE raw IS NULL ORDER BY code,period""").fetchall() if detail else []
-    out.mkdir(parents=True,exist_ok=True)
     if detail:
         with (out/"ECOS-missing.csv").open("w",encoding="utf-8-sig",newline="") as f:
             writer=csv.writer(f)

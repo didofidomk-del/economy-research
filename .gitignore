@@ -35,3 +35,5 @@ HANDOFF.local.md
 !/test_korea.py
 !/fred_audit.py
 !/test_fred_audit.py
+!/markets.py
+!/test_markets.py

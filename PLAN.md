@@ -82,7 +82,7 @@ PC를 종료하고 Actions에서 수집과 Drive 갱신, ChatGPT 예약에서 �
 | 세계은행 WDI | 90 | 10개국 9개 지표를 1960년부터 조회한다. 비어 있는 국가·연도는 0으로 바꾸지 않는다. |
 | 한국은행 ECOS | 101 | 상세 통계표 소급 수집과 지표별 표본 대조를 마쳤다. 거래일과 기준 변경 전후 비교 가능성 검토를 계속한다. |
 | FRED | 8 | 공식 CSV 전 기간과 DB 최신 수정본을 전수 대조했다. 일간 원자료의 개별 공란 사유는 추가 확인한다. |
-| ECB·미국 재무부·TWSE | 28 | 유로 환율 16개, 국채 만기 11개, 대만 주가지수 1개를 공식 과거 자료와 연결한다. 통화 도입일, 만기별 발행 공백, 거래 휴일을 구분한다. |
+| ECB·미국 재무부·TWSE | 28 | 유로 환율 16개, 국채 만기 11개, 대만 주가지수 1개의 소급 적재를 마쳤다. 복원본과 공식 자료를 전수 대조했다. |
 | 중국 NBS·대만 DGBAS | 4 | 과거 발표와 통계표의 비교 기준을 확인한다. 지수 수준과 전년 동월 대비 변화율을 섞지 않는다. |
 
 ### 검증과 조회
@@ -104,6 +104,20 @@ PC를 종료하고 Actions에서 수집과 Drive 갱신, ChatGPT 예약에서 �
 `python fred_audit.py SNAPSHOT OUTPUT`은 검증된 운영 DB를 읽기 전용으로 열어 FRED 8개 전체 CSV와 날짜·값을 비교한다. 출처·단위와 수정 번호의 연속성을 확인하고, 평일 또는 월·분기 시작일 기준으로 날짜 행 누락과 원자료 공란을 구분한다. 주말은 일간 비교에서 제외한다. 전 계열이 일치하면 FRED-coverage.csv, FRED-series.csv, FRED-missing.csv를 만든다. 최신 발표나 소급 수정으로 불일치하면 정기 수집 후 새 검증본으로 대조한다. 과거 발표 당시의 모든 빈티지를 복원하는 기능은 포함하지 않는다.
 
 2025년 10월 미국 CPIAUCNS와 UNRATE의 원자료 공란은 [미국 노동통계국의 예산 공백에 따른 조사 결측 안내](https://www.bls.gov/bls/bls-handling-of-missing-data.htm)를 참조한다. 보간하거나 0으로 바꾸지 않는다.
+
+### ECB·미국 재무부·대만 증권거래소 일간 자료
+
+첫 소급 작업은 로컬에서 공식 자료를 한 번씩 받아 실행했다. 원격 저장 후 복원본의 일별 값과 단위를 재검증했다. 합성 테스트와 공개 샘플 수집을 통과했다. GitHub Actions의 새 수동 옵션은 아직 별도로 실행하지 않았다.
+
+수동 운영 실행에서 `markets`를 선택하면 아래 세 기관의 일간 자료를 소급한다. 정기 실행은 최근 구간을 계속 갱신한다. 상세 자료를 받을 때 각 계열의 기존 최신 관측일까지로 범위를 제한하고, 기존 DB와 겹치는 구간의 값과 단위를 전수 대조한다. 값이 다르면 이전 자료를 보존하고 원인 검토 전까지 소급 작업을 중단한다. 기존과 동일한 값은 출처 주소가 달라도 수정본을 만들지 않는다.
+
+| 수집처 | 기간 및 비교 기준 |
+|---|---|
+| [ECB](https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html) | 1999년부터 일별 기준환율을 통화별 최초 제공일부터 저장한다. 1유로당 상대 통화 단위이며 역수로 변환하지 않는다. |
+| [미국 재무부](https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve) | 1990년 이후 연도별 수익률 곡선을 조회한다. 20년물은 1993년 재개 시점부터 사용한다. 30년물 공시 중단 기간과 [2008년 12월](https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?field_tdr_date_value_month=200812&type=daily_treasury_yield_curve)의 3개월물 원자료 공란은 0%와 구분한다. |
+| [대만 증권거래소](https://www.twse.com.tw/zh/indices/taiex/mi-5min-hist.html) | 1999년 1월부터 월별 거래일 자료를 순차 조회한다. 민국 연도에 1911을 더하고 일별 종가를 보존한다. |
+
+`history.py`는 소급 수집을 마친 검증본에서 `markets-series.csv`와 `markets-missing.csv`도 만든다. 결측 목록은 같은 기관의 다른 지표가 발표된 날에 특정 계열만 비어 있는 경우를 기록한다. 기관 전체가 쉬는 날이나 단일 계열인 대만의 거래일 누락은 이 방식만으로 판정할 수 없다. 16일을 초과하는 기관 전체 공백은 수동 검토 대상으로 두고 중단한다.
 
 ### 한국은행 상세 시계열
 
