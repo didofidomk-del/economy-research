@@ -124,6 +124,10 @@ def main():
         restore(remote, folder, sample, os.getenv("INITIALIZE") == "true")
         fx.update(folder, key, datetime.now(fx.KST).date(), sample)
         desk.update(folder, key)
+        if not sample and os.getenv("BACKFILL_HISTORY")=="true":
+            import history
+            info=json.loads((folder/"summary.json").read_bytes())
+            history.backfill(folder,key,datetime.fromisoformat(info["as_of"]).year)
         publish(remote, folder, sample)
 
 

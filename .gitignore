@@ -28,3 +28,5 @@ HANDOFF.local.md
 !/edition.py
 !/test_edition.py
 !/.github/workflows/proof.yml
+!/history.py
+!/test_history.py
