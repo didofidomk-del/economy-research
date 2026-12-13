@@ -37,3 +37,5 @@ HANDOFF.local.md
 !/test_fred_audit.py
 !/markets.py
 !/test_markets.py
+!/prices.py
+!/test_prices.py

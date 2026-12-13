@@ -112,17 +112,21 @@ def summary(db, today):
     return data
 
 
-def collect(db, today, get=fetch):
+def collect(db, today, get=fetch, full=False):
     db.execute("""CREATE TABLE IF NOT EXISTS asia(
         series TEXT, start TEXT, revision INTEGER, value REAL NOT NULL CHECK(value>=-100),
         unit TEXT, source TEXT, released_at TEXT, collected_at TEXT,
         PRIMARY KEY(series,start,revision))""")
     old = {name:history(db, name) for name in LABELS}
     seen = {}
-    for code, day, value, url in releases(get):
+    rows=list(releases(get))
+    archived=db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='price_backfills'").fetchone()
+    for code, day, value, url in rows:
         if shift(day, 1) > today or not -100 <= value < float("inf"):
             raise ValueError("Invalid monthly release")
         seen[code] = max(day, seen.get(code, day))
+        if full or archived:
+            continue
         rev, previous, source = old[code].get(day, (0, None, None))
         if (value, url) != (previous, source):
             db.execute("INSERT INTO asia VALUES(?,?,?,?,?,?,NULL,?)",
@@ -130,4 +134,7 @@ def collect(db, today, get=fetch):
     for code in LABELS:
         if old[code] and max(old[code]) > seen[code]:
             raise ValueError("Release list regressed")
+    if full or archived:
+        import prices
+        prices.apply(db,old,rows,full)
     return summary(db, today)

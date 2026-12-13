@@ -146,7 +146,8 @@ def update(root, key, today, sample=False, get=fetch, release_get=asia.fetch):
                 stale=(today-current).days > 7, source=SOURCES[name], unit="KRW/USD")
         result["indicators"] = indicators(db, today, start, url, get)
         result["macro"] = macro.collect(db, today, key, sample, get)
-        result["asia"] = asia.collect(db, today, release_get)
+        result["asia"] = asia.collect(db, today, release_get,
+                                      not sample and os.getenv("BACKFILL_PRICES")=="true")
         result["charts_version"] = 2
         if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
             raise ValueError("Database integrity failed")
