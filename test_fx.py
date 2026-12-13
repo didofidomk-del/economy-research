@@ -23,6 +23,12 @@ class Collection(unittest.TestCase):
         def get(url):
             if url == fx.FRED:
                 return self.csv
+            if "/722Y001/" in url:
+                rows = [dict(r, STAT_CODE="722Y001", ITEM_CODE1="0101000", UNIT_NAME="연%") for r in self.rows]
+                return json.dumps(dict(StatisticSearch=dict(list_total_count=2, row=rows)))
+            if url.startswith("https://fred."):
+                name = url.split("=")[-1]
+                return f"observation_date,{name}\n2026-01-02,1\n2026-01-05,1.25"
             if self.rows is None:
                 raise TimeoutError
             return json.dumps(dict(StatisticSearch=dict(list_total_count=2, row=self.rows)))
@@ -59,6 +65,16 @@ class Collection(unittest.TestCase):
         for v in ("NaN", "inf", "-1", "0"):
             with self.assertRaises(ValueError):
                 fx.validate([(date.min, v), (date.max, "120")], date.max)
+
+    def test_indicators(self):
+        info = self.collect()["indicators"]
+        self.assertEqual(info["DGS10"]["change_bp"], 25)
+        self.assertEqual(info["DTWEXBGS"]["change_pct"], 25)
+        self.assertEqual(info[fx.POLICY]["change_bp"], 0)
+        self.assertEqual(len(fx.validate([(date.min, -1), (date.max, 0)], date.max, signed=True)), 2)
+        self.collect()
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM indicators").fetchone()[0], 8)
 
     def test_busy(self):
         self.collect()

@@ -37,6 +37,16 @@ def verify(folder, sample):
                               ORDER BY day DESC,revision DESC LIMIT 1""", (name,)).fetchone()
             if row != (item["day"], item["value"], fx.SOURCES[name], "KRW/USD"):
                 raise ValueError("Summary mismatch")
+        if "indicators" in info or db.execute(
+                "SELECT 1 FROM sqlite_master WHERE name='indicators'").fetchone():
+            if info.get("indicators", {}).keys() != fx.INDICATORS.keys():
+                raise ValueError("Incomplete indicators")
+            for name, item in info["indicators"].items():
+                source, unit, _ = fx.INDICATORS[name]
+                row = db.execute("""SELECT day,value,source,unit FROM indicators WHERE series=?
+                                  ORDER BY day DESC,revision DESC LIMIT 1""", (name,)).fetchone()
+                if row != (item["day"], item["value"], source, unit) or (item["unit"], item["source"]) != (unit, source):
+                    raise ValueError("Indicator mismatch")
     return {name: hashlib.sha256((folder / name).read_bytes()).hexdigest() for name in FILES}
 
 

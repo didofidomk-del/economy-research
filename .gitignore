@@ -13,3 +13,5 @@ HANDOFF.local.md
 !/README.md
 !/PRIVACY.md
 !/.github/workflows/production.yml
+!/backup.py
+!/test_backup.py
