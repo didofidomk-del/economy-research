@@ -39,5 +39,6 @@ jobs:
           test -n "$CONFIG_B64"
           printf '%s' "$CONFIG_B64" | base64 -d > "$RCLONE_CONFIG"
           unset CONFIG_B64
+          EDITORIAL_ACTION=begin python edition.py
           python snapshot.py
-          python edition.py
+          EDITORIAL_ACTION=promote python edition.py

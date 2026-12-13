@@ -1,5 +1,6 @@
 """Create a private writing packet and proof PDFs from a verified snapshot."""
 import hashlib
+from datetime import datetime, date, timedelta
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,40 @@ import tempfile
 from urllib.parse import urlsplit
 
 import snapshot
+
+
+def validate_latest(data,today):
+    if not snapshot.VERSION.fullmatch(data["version"]) or data["date"]!=today.isoformat():
+        raise ValueError("Wrong snapshot date")
+    for key in ("fx","spread"):
+        days=[date.fromisoformat(day) for day,_ in data["charts"][key]]
+        if len(days)<2 or days!=sorted(set(days)) or not 0<=(today-days[-1]).days<=7:
+            raise ValueError("Invalid market dates")
+    previous=today.replace(day=1)-timedelta(days=1)
+    allowed={previous.isoformat()[:7]}
+    if today.day<=3:
+        allowed.add((previous.replace(day=1)-timedelta(days=1)).isoformat()[:7])
+    if max(data["trade"]) not in allowed:
+        raise ValueError("Outdated trade")
+
+
+def replace_checked(folder,name,content):
+    path=folder/name
+    path.write_bytes(content)
+    remote="economy:editorial/"+name
+    snapshot.rclone("copyto",str(path),remote,"--ignore-times")
+    if snapshot.rclone("cat",remote).encode("utf8")!=content:
+        raise ValueError("Editorial head mismatch")
+
+
+def promote(folder,data,content,today):
+    validate_latest(data,today)
+    if json.loads(content)!=json.loads(json.dumps(data)):
+        raise ValueError("Wrong packet")
+    replace_checked(folder,"economy-latest.txt",content)
+    gate=dict(status="ready",version=data["version"],date=data["date"],
+              sha256=hashlib.sha256(content).hexdigest())
+    replace_checked(folder,"economy-status.txt",json.dumps(gate).encode())
 
 
 def packet(folder, version):
@@ -127,6 +162,9 @@ def transfer(file,target):
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         folder=Path(tmp)
+        if os.environ.get("EDITORIAL_ACTION")=="begin":
+            replace_checked(folder,"economy-status.txt",b'{"status":"pending"}')
+            return
         print("Checking snapshot",flush=True)
         version=snapshot.restore("economy:production",folder,False)
         data=packet(folder,version)
@@ -134,6 +172,8 @@ def main():
         path=folder/"packet.txt"
         path.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf8")
         transfer(path,root+"packet.txt")
+        if os.environ.get("EDITORIAL_ACTION")=="promote":
+            promote(folder,data,path.read_bytes(),datetime.now(snapshot.fx.KST).date())
         print("Writing packet verified",flush=True)
         if os.environ.get("PROOF")!="true":
             return
