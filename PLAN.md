@@ -26,7 +26,17 @@ Python 3.14 표준 라이브러리만 사용한다. 저장소 루트에서 실�
 
 `FX production`은 main에서 수동으로 실행한다. 저장소 Actions 시크릿 ECOS_API_KEY에 정식 키를 등록한다. 첫 실행에서만 initialize를 선택하고 이후에는 기존 검증본을 복원한다. 시험용 sample과 운영용 production은 별도 폴더를 쓴다. 키 누락과 샘플 키는 Drive 호출 전에 차단한다. [정식 키 최초 실행](https://github.com/didofidomk-del/economy-research/actions/runs/49049796024)과 [초기화 없는 재실행](https://github.com/didofidomk-del/economy-research/actions/runs/49049907165)이 통과했다. 두 버전을 각각 복원해 무결성과 SHA-256을 검사했고 전체 관측 이력과 요약이 동일했다.
 
-## 3. 무인 운영과 백업 · 대기
+### 일별 지표 확대
+
+[운영 실행](https://github.com/didofidomk-del/economy-research/actions/runs/49050405495)에서 기존 환율 두 계열과 아래 네 계열을 함께 검증했다. 기존 rates 테이블은 유지하고 indicators 테이블에 새 계열과 수정 이력을 저장한다. 금리 변화는 bp, 지수 변화는 %로 표시한다.
+
+- [한국은행 기준금리](https://ecos.bok.or.kr/api/StatisticSearch/sample/json/kr/1/2/722Y001/D/20240102/20240103/0101000)는 722Y001의 0101000 항목이며 단위는 연%다.
+- 미국 국채 [2년](https://fred.stlouisfed.org/series/DGS2)과 [10년](https://fred.stlouisfed.org/series/DGS10) 금리는 고정만기 수익률이다.
+- [명목 광의 달러지수](https://fred.stlouisfed.org/series/DTWEXBGS)는 2006년 1월을 100으로 한다.
+
+## 3. 무인 운영과 백업 · PC 백업 검증 완료
+
+백업 명령은 `python backup.py DESTINATION`이다. 경제 전용 rclone 설정을 사용한다. DB 하위에는 운영 버전별 DB, 요약, 해시를 보관한다. Code 하위에는 로컬 Git HEAD의 추적 파일만 ZIP으로 저장한다. 백업 결과는 backup.log에 UTC로 기록한다. 로그인 1분 후와 매시간 실행하며 중복 실행을 방지한다. Windows 작업을 직접 실행해 새 버전만 추가되는 것을 확인했다. 실제 재로그인과 향후 보고서·차트 백업은 미검증이다.
 
 PC를 종료하고 Actions에서 수집과 Drive 갱신, ChatGPT 예약에서 읽기와 시험 원고 저장을 검증한다. 실패하면 발행하지 않는다. 독립 백업 작업으로 로그인 시와 가동 중 누락된 자료와 코드를 단방향 복사한다. 임시 파일 검증 후 교체하며 원격 삭제를 전파하지 않는다.
 
