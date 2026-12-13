@@ -34,6 +34,19 @@ Python 3.14 표준 라이브러리만 사용한다. 저장소 루트에서 실�
 - 미국 국채 [2년](https://fred.stlouisfed.org/series/DGS2)과 [10년](https://fred.stlouisfed.org/series/DGS10) 금리는 고정만기 수익률이다.
 - [명목 광의 달러지수](https://fred.stlouisfed.org/series/DTWEXBGS)는 2006년 1월을 100으로 한다.
 
+### 월간·분기 지표와 집필용 자료
+
+[13개 계열 운영 검증](https://github.com/didofidomk-del/economy-research/actions/runs/49067738003)과 PC 복원 후 세 파일의 SHA-256 대조를 완료했다. 월간 자료는 관측월, 분기 자료는 관측분기를 사용한다. 기간 시작일은 SQLite 정렬용이며 발표일로 쓰지 않는다. 한국은행 ECOS는 운영 기준 최근 120개 기간을 조회하며 FRED는 전체 CSV를 사용한다.
+
+| 항목 | 한국 ECOS | 미국 FRED | 비교 기준 |
+|---|---|---|---|
+| 소비자물가 | 901Y009/0 | [CPIAUCNS](https://fred.stlouisfed.org/series/CPIAUCNS) | 원계열 전년 동월 대비 % |
+| 실업률 | 901Y027/I61BC/I28B | [UNRATE](https://fred.stlouisfed.org/series/UNRATE) | 계절조정 전월 대비 %p |
+| 실질 GDP | 200Y104/1400 | [GDPC1](https://fred.stlouisfed.org/series/GDPC1) | 계절조정 전 분기 대비 %, 연율 환산 없음 |
+| 비농업 고용 | 해당 없음 | [PAYEMS](https://fred.stlouisfed.org/series/PAYEMS) | 계절조정 전월 대비 천 명 |
+
+비교 기간이 없으면 변화량을 비운다. 기간 종료 후 월간 45일, 분기 100일 초과를 임시 지연 기준으로 삼는다. 집필 시 summary.json의 macro와 brief.txt를 함께 사용한다. 지표별 출처, 기준 기간, 조정 방식과 지연 표시를 확인한다. 신규 버전은 DB와 두 요약 파일의 해시를 verified.json에 보관한다. 기존 2개 파일 버전도 복원할 수 있다.
+
 ## 3. 무인 운영과 백업 · PC 백업 검증 완료
 
 백업 명령은 `python backup.py DESTINATION`이다. 경제 전용 rclone 설정을 사용한다. DB 하위에는 운영 버전별 DB, 요약, 해시를 보관한다. Code 하위에는 로컬 Git HEAD의 추적 파일만 ZIP으로 저장한다. 백업 결과는 backup.log에 UTC로 기록한다. 로그인 1분 후와 매시간 실행하며 중복 실행을 방지한다. Windows 작업을 직접 실행해 새 버전만 추가되는 것을 확인했다. 실제 재로그인과 향후 보고서·차트 백업은 미검증이다.
