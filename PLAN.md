@@ -8,7 +8,7 @@ Python 3.14 표준 라이브러리만 사용한다. 저장소 루트에서 실�
 | --- | --- |
 | `python -m unittest -v` | 합성 응답으로 재실행, 휴일, 수정, 지연, 인증 정보 제외, 오류 복구, 동시 쓰기 검사 |
 | `python fx.py --sample` | 공식 FRED CSV와 ECOS 공개 샘플 키로 최근 10일의 ECOS 자료를 받아 sample 폴더에서 검증 |
-| `python fx.py` | ECOS_API_KEY 환경 변수 필요. ECOS 최근 366일과 FRED 전체를 data 폴더에 반영. 개인 키 실행은 미검증 |
+| `python fx.py` | ECOS_API_KEY 환경 변수 필요. ECOS 최근 366일과 FRED 전체를 data 폴더에 반영. 정식 키는 Actions에서 검증 |
 
 - [FRED DEXKOUS](https://fred.stlouisfed.org/series/DEXKOUS)는 뉴욕 현지 정오 전신환 매입률이다.
 - [한국은행 ECOS 공개 응답](https://ecos.bok.or.kr/api/StatisticSearch/sample/json/kr/1/2/731Y001/D/20240102/20240103/0000001)의 731Y001 일별 항목 0000001은 원/미국달러 매매기준율이다. 두 계열 모두 미화 1달러당 원으로 기록한다. ECOS의 정확한 산정 시간대와 고시 시각은 운영 전 공식 설명으로 추가 확인한다.
@@ -19,12 +19,12 @@ Python 3.14 표준 라이브러리만 사용한다. 저장소 루트에서 실�
 
 1. 공개 파일과 이력을 점검한 뒤 [첫 Ubuntu 실행](https://github.com/didofidomk-del/economy-research/actions/runs/49042404976)에서 커밋 7d607ba의 자동 테스트 5건과 두 출처의 샘플 수집이 통과했다. 기본 실행은 결과를 폐기한다. main에서 persist를 선택하면 검증된 샘플을 복원하고 갱신본을 별도 버전에 저장한다.
 2. Drive 하위 폴더 8개 생성과 커넥터를 통한 시험 텍스트의 SHA-256 대조를 완료했다. 경제 전용 OAuth 테스트 앱과 drive.file 권한으로 샘플 DB와 요약 파일의 rclone 왕복 및 SHA-256 검사를 완료했다. rclone으로 Economy Research 아래 DB, Raw, News, Research, Reports, Charts, Archive, Logs를 분리한다. 대용량 원자료에 한해 Parquet을 검토한다.
-3. [Ubuntu 저장 검증](https://github.com/didofidomk-del/economy-research/actions/runs/49046003342)에서 테스트 7건, 이전 샘플 복원, 갱신, 재다운로드, SHA-256 대조를 통과했다. 새 버전을 로컬에서도 복원했다. 불완전한 업로드는 모의 테스트로 검증했다. 집필 환경의 요약 읽기, 운영 계열과 장애 복구 검증이 남았다.
+3. [Ubuntu 저장 검증](https://github.com/didofidomk-del/economy-research/actions/runs/49046003342)에서 테스트 7건, 이전 샘플 복원, 갱신, 재다운로드, SHA-256 대조를 통과했다. 새 버전을 로컬에서도 복원했다. 불완전한 업로드는 모의 테스트로 검증했다. 집필 환경의 자동 요약 읽기와 운영 장애 복구 검증이 남았다.
 4. 프로덕션 전환 후 새 데스크톱 클라이언트로 재인증했다. [운영 인증 검증](https://github.com/didofidomk-del/economy-research/actions/runs/49048178304)에서 만료된 액세스 토큰으로 시작해 갱신과 샘플 복원·저장을 확인했다. 이전 클라이언트 삭제 후에도 갱신을 재확인했다.
 
 ### 정식 키 운영 경로
 
-`FX production`은 main에서 수동으로 실행한다. 저장소 Actions 시크릿 ECOS_API_KEY에 정식 키를 등록한다. 첫 실행에서만 initialize를 선택하고 이후에는 기존 검증본을 복원한다. 시험용 sample과 운영용 production은 별도 폴더를 쓴다. 키 누락과 샘플 키는 Drive 호출 전에 차단한다. 정식 키를 이용한 최초 수집과 재실행은 미검증이다.
+`FX production`은 main에서 수동으로 실행한다. 저장소 Actions 시크릿 ECOS_API_KEY에 정식 키를 등록한다. 첫 실행에서만 initialize를 선택하고 이후에는 기존 검증본을 복원한다. 시험용 sample과 운영용 production은 별도 폴더를 쓴다. 키 누락과 샘플 키는 Drive 호출 전에 차단한다. [정식 키 최초 실행](https://github.com/didofidomk-del/economy-research/actions/runs/49049796024)과 [초기화 없는 재실행](https://github.com/didofidomk-del/economy-research/actions/runs/49049907165)이 통과했다. 두 버전을 각각 복원해 무결성과 SHA-256을 검사했고 전체 관측 이력과 요약이 동일했다.
 
 ## 3. 무인 운영과 백업 · 대기
 
