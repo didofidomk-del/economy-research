@@ -26,3 +26,4 @@ HANDOFF.local.md
 !/trade.py
 !/desk.py
 !/test_desk.py
+!/trade_cache.py

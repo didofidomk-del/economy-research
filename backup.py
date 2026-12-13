@@ -77,6 +77,11 @@ def run(root):
         try:
             backup_code(root / "Code")
             print("verified, copied", sync(root / "DB"), file=out)
+            try:
+                import trade_cache
+                trade_cache.refresh(root,snapshot.rclone)
+            except Exception as error:
+                print("Trade mirror unavailable",type(error).__name__,file=out)
         except Exception as exc:
             print("failed", type(exc).__name__, file=out)
             raise

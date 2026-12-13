@@ -5,6 +5,7 @@ from contextlib import closing
 import desk
 import sources
 import trade
+import trade_cache
 
 
 class DeskTests(unittest.TestCase):
@@ -28,6 +29,11 @@ class DeskTests(unittest.TestCase):
         self.assertEqual(values["balance"][1],-10)
         self.assertEqual(values["imports"][2],-3)
         self.assertEqual(values["자동차"][2],-1)
+        pages = {trade.INDEX:'<a href="/kor/article/ATCL3f49a5a8c/1/view">2025년5월수출입동향</a>',
+                 trade.ROOT+"/1/view?pageIndex=1":article}
+        self.assertEqual(len(trade_cache.validate(pages,trade.date(2025,6,10))),23)
+        with self.assertRaises(ValueError):
+            trade_cache.validate(pages,trade.date(2025,7,10))
         with self.assertRaises(ValueError):
             trade.parse(article.replace("적자","흑자"),month)
 
