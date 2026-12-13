@@ -6,6 +6,25 @@ import korea
 
 
 class Archive(unittest.TestCase):
+    def test_gaps(self):
+        self.assertEqual(korea.missing(["1999Q4","2000Q2"],"Q"),["2000Q1"])
+        self.assertEqual(korea.missing(["1999-11","2000-01"],"M"),["1999-12"])
+        self.assertEqual(korea.missing(["1999","2001"],"A"),["2000"])
+        self.assertIsNone(korea.missing(["2000-01-01","2000-01-03"],"D"))
+
+    def test_merge(self):
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.execute(korea.SCHEMA)
+        db.execute("CREATE VIEW ecos_current AS SELECT *,raw*1.0/divisor AS value FROM ecos_archive")
+        code = "731Y001/0000001"
+        korea.store(db,code,{"2000-01-03":"1.25"},"원","now")
+        db.execute("CREATE TABLE rates(series,day,value,unit,revision,collected_at,source)")
+        for day,v,r in [("03",1,1),("04",2,1),("04",3,2)]:
+            db.execute("INSERT INTO rates VALUES(?,?,?,?,?,?,?)",(code,"2000-01-"+day,v,"원",r,"now","url"))
+        rows = korea.merged(db,code,"rates","원")
+        self.assertEqual([r[0] for r in rows.values()],[1.25,3])
+
     def test_pages(self):
         def read(url):
             i = int(url.split("/kr/")[1].split("/")[0])

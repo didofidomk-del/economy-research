@@ -120,3 +120,45 @@ def collect(folder,key):
                 WHERE b.code=a.code AND b.period=a.period)""")
         if db.execute("PRAGMA integrity_check").fetchall()!=[("ok",)]:
             raise ValueError("Archive integrity")
+
+
+def missing(dates, cycle):
+    if cycle=="D":
+        return None  # A calendar-day gap is not necessarily a missing observation.
+    n = {"A":1,"Q":4,"M":12}[cycle]
+    known = set(dates)
+    for_year = {"A":"","Q":"Q{}","M":"-{:02d}"}[cycle]
+    expected = (str(y)+for_year.format(i) for y in range(int(dates[0][:4]),int(dates[-1][:4])+1)
+                for i in range(1,n+1))
+    return [p for p in expected if dates[0]<p<dates[-1] and p not in known]
+
+
+def merged(db,code,table,unit):
+    """Prefer detailed observations on overlap. Append later routine releases."""
+    rows = {}
+    cycle = SPEC[code][1]
+    for p,v,u,raw,native,path,rev,stamp,url in db.execute(
+            """SELECT period,value,unit,raw,native,path,revision,collected,url
+               FROM ecos_current WHERE code=? ORDER BY period""",(code,)):
+        if u != unit.strip():
+            raise ValueError("Changed unit")
+        if v is not None:
+            rows[p] = (v,u,raw,native,path,rev,stamp,url,"상세")
+    if not rows:
+        raise ValueError("Empty archive")
+    last = max(rows)
+    if table in ("macro","rates","indicators"):
+        field = "start" if table=="macro" else "day"
+        cursor = db.execute(f"""SELECT {field},value,unit,revision,collected_at,source
+            FROM {table} WHERE series=? ORDER BY revision""",(code,))
+    else:
+        cursor = db.execute("""SELECT period,value,unit,revision,collected,url FROM economic
+            WHERE org='ECOS' AND code=? ORDER BY revision""",(code,))
+    for p,v,u,r,stamp,url in cursor:
+        if table=="macro":
+            p = p[:7] if cycle=="M" else p[:4]+"Q"+str((int(p[5:7])-1)//3+1)
+        if p>last:
+            if u.strip()!=unit.strip():
+                raise ValueError("Routine unit mismatch")
+            rows[p] = (v,u,v,u,"",r,stamp,url,"정기")
+    return dict(sorted(rows.items()))

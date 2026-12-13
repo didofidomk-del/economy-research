@@ -10,6 +10,7 @@ import sqlite3
 from urllib.parse import quote
 
 import desk
+import korea
 import fx
 import sources
 
@@ -102,14 +103,20 @@ def annual_rows(db,first,last):
     return rows
 
 
-def inventory(db,coverage,summary):
+def inventory(db,coverage,summary,detail=None):
     seen=set()
+    archive=db.execute("SELECT 1 FROM sqlite_master WHERE type='view' AND name='ecos_current'").fetchone()
     for org,key,label,period,value,unit,url,*_ in coverage["series"]:
         if (org,key) in seen:
             raise ValueError("Duplicate catalog key")
         seen.add((org,key))
         table=next((t for t in ("rates","indicators","macro","asia") if key in summary[t]),None)
-        if table:
+        if archive and org=="ECOS":
+            merged=korea.merged(db,key,table,unit)
+            dates=list(merged)
+            if detail is not None:
+                detail[key]=(label,merged)
+        elif table:
             field="day" if table in ("rates","indicators") else "start"
             dates=[r[0] for r in db.execute(f"SELECT DISTINCT {field} FROM {table} WHERE series=? ORDER BY 1",(key,))]
         else:
@@ -128,10 +135,30 @@ def export(folder,out,first,last):
     if snapshot.verify(folder,False)!=json.loads((folder/"verified.json").read_bytes()):
         raise ValueError("Unverified snapshot")
     with closing(sqlite3.connect((folder/"fx.sqlite3").resolve().as_uri()+"?mode=ro",uri=True)) as db:
+        detail={}
         catalog=list(inventory(db,json.loads((folder/"coverage.json").read_bytes()),
-                               json.loads((folder/"summary.json").read_bytes())))
+                               json.loads((folder/"summary.json").read_bytes()),detail))
         annual=annual_rows(db,first,last)
+        blanks=db.execute("""SELECT code,path,period,cycle,revision,collected,url
+            FROM ecos_current WHERE raw IS NULL ORDER BY code,period""").fetchall() if detail else []
     out.mkdir(parents=True,exist_ok=True)
+    if detail:
+        with (out/"ECOS-missing.csv").open("w",encoding="utf-8-sig",newline="") as f:
+            writer=csv.writer(f)
+            writer.writerow(["코드","상세 코드","기간","주기","버전","수집 UTC","출처"])
+            writer.writerows(blanks)
+        with (out/"ECOS-series.csv").open("w",encoding="utf-8-sig",newline="") as f, (
+                out/"ECOS-coverage.csv").open("w",encoding="utf-8-sig",newline="") as g:
+            w,c=csv.writer(f),csv.writer(g)
+            w.writerow(["코드","계열","기간","값","단위","원자료","원단위","상세 코드","버전","수집 UTC","출처","구분"])
+            c.writerow(["코드","계열","상세 코드","주기","원단위","환산 제수","단위","시작","끝","관측 수","중간 결측"])
+            for code,(label,rows) in detail.items():
+                dates=list(rows)
+                spec=korea.SPEC[code]
+                gaps=korea.missing(dates,spec[1])
+                c.writerow([code,label,*spec,rows[dates[-1]][1],dates[0],dates[-1],len(rows),
+                            "거래·공표일 확인 필요" if gaps is None else " ".join(gaps)])
+                w.writerows((code,label,p,*row) for p,row in rows.items())
     for name,head,rows in [
         ("catalog.csv",["기관","코드","계열","단위","주기","최초 관측","최종 관측","관측 수","연간 중간 결측연도","출처"],catalog),
         (f"ECOS-{first}-{last}.csv",["연도","원·달러 매매기준율 연평균","단위","버전","출처"],
