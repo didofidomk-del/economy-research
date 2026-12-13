@@ -33,3 +33,5 @@ HANDOFF.local.md
 !/ecos.json
 !/korea.py
 !/test_korea.py
+!/fred_audit.py
+!/test_fred_audit.py
