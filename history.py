@@ -12,6 +12,7 @@ from urllib.parse import quote
 import desk
 import korea
 import markets
+import prices
 import fx
 import sources
 
@@ -131,6 +132,32 @@ def inventory(db,coverage,summary,detail=None):
         yield org,key,label,unit,mode,dates[0],dates[-1],len(dates),gaps,url
 
 
+def export_prices(db,out):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='price_backfills'").fetchone():
+        return
+    current=[]
+    revisions=[]
+    for code in prices.FIRST:
+        records=db.execute("""SELECT start,value,unit,revision,collected_at,source FROM asia
+            WHERE series=? ORDER BY start,revision""",(code,))
+        latest={}
+        for day,value,unit,rev,stamp,url in records:
+            period=day[:7]
+            if day!=period+"-01" or unit!="YoY %" or rev!=(latest[period][4]+1 if period in latest else 1):
+                raise ValueError("Invalid price version")
+            row=(code,fx.asia.LABELS[code],period,value,rev,stamp,url)
+            latest[period]=row
+            revisions.append(row)
+        prices.validated(code,[(p.replace("-",""),r[3],r[-1]) for p,r in latest.items()],
+                         datetime.fromisoformat(max(latest)+"-01").date())
+        current.extend(latest.values())
+    for name,rows in [("series",current),("revisions",revisions)]:
+        with (out/f"asia-prices-{name}.csv").open("w",encoding="utf-8-sig",newline="") as f:
+            w=csv.writer(f)
+            w.writerow(["코드","계열","관측월","전년 동월 대비(%)","버전","수집 UTC","출처"])
+            w.writerows(rows)
+
+
 def export(folder,out,first,last):
     import snapshot
     if snapshot.verify(folder,False)!=json.loads((folder/"verified.json").read_bytes()):
@@ -143,6 +170,7 @@ def export(folder,out,first,last):
         annual=annual_rows(db,first,last)
         out.mkdir(parents=True,exist_ok=True)
         markets.export(db,out,coverage)
+        export_prices(db,out)
         blanks=db.execute("""SELECT code,path,period,cycle,revision,collected,url
             FROM ecos_current WHERE raw IS NULL ORDER BY code,period""").fetchall() if detail else []
     if detail:

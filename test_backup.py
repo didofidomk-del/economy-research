@@ -11,6 +11,17 @@ import test_fx
 
 
 class Backup(unittest.TestCase):
+    def test_retry_transfer_only(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(backup.os.environ), \
+                patch("backup.backup_code"),patch("backup.time.sleep"), \
+                patch("backup.sync",side_effect=[RuntimeError(),1]) as sync:
+            backup.run(Path(tmp))
+            self.assertEqual(sync.call_count,2)
+            with patch("backup.sync",side_effect=ValueError()) as invalid:
+                with self.assertRaises(ValueError):
+                    backup.run(Path(tmp))
+                self.assertEqual(invalid.call_count,1)
+
     def test_copy_repair_and_remote_deletion(self):
         case = test_fx.Collection()
         case.setUp()

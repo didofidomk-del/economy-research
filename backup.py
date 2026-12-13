@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import tempfile
+import time
 import zipfile
 import sqlite3
 import uuid
@@ -76,7 +77,16 @@ def run(root):
         print(datetime.now(UTC).isoformat(), file=out, end=" ")
         try:
             backup_code(root / "Code")
-            print("verified, copied", sync(root / "DB"), file=out)
+            for attempt in range(3):
+                try:
+                    copied=sync(root / "DB")
+                    break
+                except (RuntimeError,subprocess.TimeoutExpired):
+                    if attempt==2:
+                        raise
+                    print("retry",attempt+1,end=" ",file=out,flush=True)
+                    time.sleep(5*(attempt+1))
+            print("verified, copied",copied,file=out)
         except Exception as exc:
             print("failed", type(exc).__name__, file=out)
             raise
