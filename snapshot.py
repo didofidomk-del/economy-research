@@ -124,6 +124,9 @@ def main():
         restore(remote, folder, sample, os.getenv("INITIALIZE") == "true")
         fx.update(folder, key, datetime.now(fx.KST).date(), sample)
         desk.update(folder, key)
+        if not sample and os.getenv("BACKFILL_KOREA")=="true":
+            import korea
+            korea.collect(folder,key)
         if not sample and os.getenv("BACKFILL_HISTORY")=="true":
             import history
             info=json.loads((folder/"summary.json").read_bytes())

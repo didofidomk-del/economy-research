@@ -30,3 +30,6 @@ HANDOFF.local.md
 !/.github/workflows/proof.yml
 !/history.py
 !/test_history.py
+!/ecos.json
+!/korea.py
+!/test_korea.py

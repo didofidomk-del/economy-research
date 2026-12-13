@@ -93,7 +93,12 @@ def key_stats(key, read):
             cycle = str(date.fromisoformat(cycle+"01"))[:7]
         elif not re.fullmatch(r"\d{4}(Q[1-4])?",cycle):
             continue
-        yield record("ECOS",label,label,cycle,str(r["DATA_VALUE"]).replace(",",""),r["UNIT_NAME"] or "단위 미표기",ECOS)
+        unit=r["UNIT_NAME"] or "단위 미표기"
+        if label=="설비투자지수" and unit=="2015=100":
+            unit="2020=100"  # ECOS 901Y066/I15B
+        if label=="5분위배율" and not r["UNIT_NAME"]:
+            unit="배"
+        yield record("ECOS",label,label,cycle,str(r["DATA_VALUE"]).replace(",",""),unit,ECOS)
 
 
 def euro(read):
