@@ -19,7 +19,7 @@ Python 3.14 표준 라이브러리만 사용한다. 저장소 루트에서 실�
 
 1. 공개 파일과 이력을 점검한 뒤 [첫 Ubuntu 실행](https://github.com/didofidomk-del/economy-research/actions/runs/49042404976)에서 커밋 7d607ba의 자동 테스트 5건과 두 출처의 샘플 수집이 통과했다. 기본 실행은 결과를 폐기한다. main에서 persist를 선택하면 검증된 샘플을 복원하고 갱신본을 별도 버전에 저장한다.
 2. Drive 하위 폴더 8개 생성과 커넥터를 통한 시험 텍스트의 SHA-256 대조를 완료했다. 경제 전용 OAuth 테스트 앱과 drive.file 권한으로 샘플 DB와 요약 파일의 rclone 왕복 및 SHA-256 검사를 완료했다. rclone으로 Economy Research 아래 DB, Raw, News, Research, Reports, Charts, Archive, Logs를 분리한다. 대용량 원자료에 한해 Parquet을 검토한다.
-3. Actions에서 rclone으로 시험 파일 업로드와 재다운로드 후 SHA-256을 대조한다. DB와 요약을 버전별로 올리고 무결성과 해시 검증 후 최신 버전을 전환한다. 실패 주입 후 직전 버전 복구까지 확인한다.
+3. [Ubuntu 저장 검증](https://github.com/didofidomk-del/economy-research/actions/runs/49046003342)에서 테스트 7건, 이전 샘플 복원, 갱신, 재다운로드, SHA-256 대조를 통과했다. 새 버전을 로컬에서도 복원했다. 불완전한 업로드는 모의 테스트로 검증했다. 운영 전 OAuth 테스트 상태 전환 및 재인증, 집필 환경의 요약 읽기, 운영 계열과 장애 복구 검증이 남았다.
 
 ## 3. 무인 운영과 백업 · 대기
 
