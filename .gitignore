@@ -23,10 +23,8 @@ HANDOFF.local.md
 !/asia.py
 !/test_asia.py
 !/sources.py
-!/trade.py
 !/desk.py
 !/test_desk.py
-!/trade_cache.py
 !/edition.py
 !/test_edition.py
 !/.github/workflows/proof.yml

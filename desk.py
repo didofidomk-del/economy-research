@@ -67,31 +67,25 @@ th{background:#183451;color:white;position:sticky;top:0}td:first-child{white-spa
             yield [esc(period),link(url,label),f"{val:,.5f}".rstrip("0").rstrip("."),esc(unit),
                    f"{yoy:+.2f}" if yoy is not None else "—",esc(org)]
     columns = "기준기간 지표 값 단위 전년비(%) 기관"
-    out.append(table("한국 수출입 · 산업통상부"+(" (국내 저장본)" if data["trade_mirror"] else ""),columns,metrics(data["trade"])))
     for key,title in [("policy","정책·통계 발표"),("research","연구·분석"),("news","경제 뉴스")]:
         out.append(table(title,"발표일 출처 원문",(
             [esc(stamp[:10] if stamp else None),esc(org),link(url,name)]
             for section,org,url,name,stamp in data["documents"] if section==key)))
     out.append(table("시장·거시경제 · 계열별 최신 관측",columns,
-                     metrics(r for r in data["series"] if r[0]!="MOTIR")))
+                     metrics(data["series"])))
     out.append(table("대만 상장사 월매출 · "+link(sources.COMPANY,"TWSE"),"기준월 코드 기업 업종 전년비(%)",
                      ([esc(p),esc(k),esc(n),esc(i),esc(y)] for k,p,n,i,y in data["firms"])))
     return "".join(out)+"</html>"
 
 
-def update(folder,key,mirror=None):
+def update(folder,key):
     info = json.loads((folder/"summary.json").read_bytes())
     today = datetime.fromisoformat(info["as_of"]).date()
     latest = {(r[0],r[1]):r for r in base(info)}
-    docs, firms, trade, missing = {}, {}, [], {}
+    docs, firms, missing = {}, {}, {}
     with closing(sqlite3.connect(folder/"fx.sqlite3")) as db, db:
         db.execute("BEGIN")
-        mirrored = False
         for name,rows,error in sources.batches(today,key):
-            if name=="MOTIR" and error and mirror:
-                rows = mirror(today)
-                mirrored = True
-                error = None
             if error:
                 missing[name] = error
                 print("Unavailable source:",name,error)
@@ -108,16 +102,14 @@ def update(folder,key,mirror=None):
                 for r in rows:
                     if r[:2] not in latest or latest[r[:2]][3]<r[3]:
                         latest[r[:2]]=r
-                    if name=="MOTIR":
-                        trade.append(r)
         orgs = sorted({k[0] for k in latest} | {k[0] for k in docs})
-        if (len(orgs)<15 or len(latest)<150 or not firms or not trade or
+        if (len(orgs)<15 or len(latest)<150 or not firms or
                 {r[0] for r in docs.values()} != {"policy","news","research"}):
             raise ValueError("Incomplete report coverage")
-        data = dict(as_of=info["as_of"],sources=orgs,missing=missing,trade_mirror=mirrored,
+        data = dict(as_of=info["as_of"],sources=orgs,missing=missing,
                     columns={t:f.split(",") for t,(f,_) in SCHEMAS.items()},
                     firm_columns=["ticker","period","company","industry","yoy"],
-                    series=list(latest.values()),trade=trade,firms=list(firms.values()),
+                    series=list(latest.values()),firms=list(firms.values()),
                     documents=sorted(docs.values(),key=lambda r:r[-1] or "",reverse=True))
         db.execute("CREATE TABLE IF NOT EXISTS artifacts(name TEXT PRIMARY KEY,digest TEXT)")
         for name,body in zip(FILES,[json.dumps(data,ensure_ascii=False),render(data)]):

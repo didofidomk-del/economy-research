@@ -123,8 +123,7 @@ def main():
         folder = Path(tmp)
         restore(remote, folder, sample, os.getenv("INITIALIZE") == "true")
         fx.update(folder, key, datetime.now(fx.KST).date(), sample)
-        import trade_cache
-        desk.update(folder, key, lambda today: trade_cache.load(rclone,today))
+        desk.update(folder, key)
         publish(remote, folder, sample)
 
 

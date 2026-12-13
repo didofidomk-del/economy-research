@@ -1,6 +1,6 @@
 """Create a private writing packet and proof PDFs from a verified snapshot."""
 import hashlib
-from datetime import datetime, date, timedelta
+from datetime import datetime, date
 import json
 import os
 from pathlib import Path
@@ -19,12 +19,6 @@ def validate_latest(data,today):
         days=[date.fromisoformat(day) for day,_ in data["charts"][key]]
         if len(days)<2 or days!=sorted(set(days)) or not 0<=(today-days[-1]).days<=7:
             raise ValueError("Invalid market dates")
-    previous=today.replace(day=1)-timedelta(days=1)
-    allowed={previous.isoformat()[:7]}
-    if today.day<=3:
-        allowed.add((previous.replace(day=1)-timedelta(days=1)).isoformat()[:7])
-    if max(data["trade"]) not in allowed:
-        raise ValueError("Outdated trade")
 
 
 def replace_checked(folder,name,content):
@@ -46,15 +40,10 @@ def promote(folder,data,content,today):
     replace_checked(folder,"economy-status.txt",json.dumps(gate).encode())
 
 
-def trade_metadata(rows):
-    metadata={}
-    for org,_,_,month,_,unit,url,_,stamp in rows:
-        if org!="MOTIR" or unit!="억 달러" or urlsplit(url).hostname!="www.motir.go.kr" or not stamp:
-            raise ValueError("Incomplete trade provenance")
-        item=dict(source="산업통상부 수출입 동향",unit=unit,url=url,release_date=stamp)
-        if metadata.setdefault(month,item)!=item:
-            raise ValueError("Inconsistent trade provenance")
-    return metadata
+def external_indicators(rows):
+    labels={"수출금액지수","수입금액지수","수출물가지수","수입물가지수","경상수지"}
+    return [dict(source="한국은행 ECOS",label=r[2],period=r[3],value=r[4],unit=r[5],url=r[6])
+            for r in rows if r[0]=="ECOS" and r[2] in labels]
 
 
 def packet(folder, version):
@@ -70,18 +59,14 @@ def packet(folder, version):
         fx = recent("rates","731Y001/0000001")
         a,b = recent("indicators","DGS10"),recent("indicators","DGS2")
     days = sorted(a.keys() & b.keys())
-    trade = {}
-    for _,key,_,month,value,*_ in data["trade"]:
-        trade.setdefault(month,{})[key]=value
-    charts = dict(fx=sorted(fx.items()),spread=[(day,round(100*(a[day]-b[day]),2)) for day in days],
-                  trade=[(m,row["exports"]) for m,row in sorted(trade.items())])
+    charts = dict(fx=sorted(fx.items()),spread=[(day,round(100*(a[day]-b[day]),2)) for day in days])
     if any(len(rows)<2 for rows in charts.values()):
         raise ValueError("Insufficient observations")
-    return dict(version=version,date=data["as_of"],charts=charts,trade=trade,
-                trade_metadata=trade_metadata(data["trade"]),
-                trade_fields="exports 수출, imports 수입, balance 무역수지, 품목명은 해당 품목 수출액. 월별 명목 금액, 계절·조업일 미조정",
+    return dict(version=version,date=data["as_of"],charts=charts,
+                external=external_indicators(data["series"]),
+                external_note="금액지수와 물가지수는 기준년 대비 지수이며 경상수지는 무역수지와 다릅니다.",
                 rate_units="미 국채 10년물과 2년물은 연 %, spread는 10년물에서 2년물을 차감한 bp",
-                rates_10y=a,rates_2y=b,domestic_copy=data["trade_mirror"],
+                rates_10y=a,rates_2y=b,
                 brief=(folder/"brief.txt").read_text(encoding="utf8"))
 
 
@@ -92,7 +77,7 @@ def check(issue,version):
         if kind not in ("Daily","Weekly") or not 1<=len(pages)<=8:
             raise ValueError("Invalid edition")
         for title,lead,graph,sections,note,source,url in pages:
-            if (graph not in ("fx","spread","trade") or not sections or
+            if (graph not in ("fx","spread") or not sections or
                     urlsplit(url).scheme!="https" or not urlsplit(url).hostname):
                 raise ValueError("Invalid page")
 
@@ -131,8 +116,7 @@ def render(dest,kind,pages,data):
         text(40,138,lead,12,"Head",accent)
         rows=data["charts"][key]
         caption=dict(fx="원·달러 매매기준율 (원)   |   막대는 기간 최저치 대비 차이",
-                     spread="미 국채 10년물과 2년물의 금리 차 (bp)",
-                     trade="수출액 (억 달러)   |   녹색은 반도체, 회색은 기타 품목")
+                     spread="미 국채 10년물과 2년물의 금리 차 (bp)")
         text(40,185,caption[key],10,"Head",accent)
         low=min(v for _,v in rows) if key=="fx" else 0
         high=max(v for _,v in rows)
@@ -142,11 +126,8 @@ def render(dest,kind,pages,data):
         for j,(day,v) in enumerate(rows):
             y=213+135*j/len(rows)
             text(40,y,day,9)
-            pdf.setFillColor(HexColor("#adc1ca" if key=="trade" else accent))
+            pdf.setFillColor(HexColor(accent))
             pdf.rect(base,842-y,(v-max(low,0))*scale,9,fill=1,stroke=0)
-            if key=="trade":
-                pdf.setFillColor(HexColor(accent))
-                pdf.rect(base,842-y,data["trade"][day]["반도체"]*scale,9,fill=1,stroke=0)
             text(460,y,f"{v:,.1f}",10,"Head")
         y=387
         for heading,body in sections:
@@ -183,7 +164,7 @@ def main():
         version=snapshot.restore("economy:production",folder,False)
         data=packet(folder,version)
         root="economy:editorial/"+version+"/"
-        path=folder/"packet-v2.txt"
+        path=folder/"packet-v3.txt"
         path.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf8")
         transfer(path,root+path.name)
         if os.environ.get("EDITORIAL_ACTION")=="promote":

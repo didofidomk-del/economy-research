@@ -9,16 +9,12 @@ class Latest(unittest.TestCase):
     def setUp(self):
         self.today=date(2026,6,10)
         self.data=dict(version="0"*20+"-"+"a"*32,date="2026-06-10",
-                       charts={k:[("2026-06-08",2),("2026-06-09",3)] for k in ("fx","spread")},
-                       trade={"2026-05":{}})
+                       charts={k:[("2026-06-08",2),("2026-06-09",3)] for k in ("fx","spread")})
 
     def test_dates(self):
         edition.validate_latest(self.data,self.today)
         with self.assertRaises(ValueError):
             edition.validate_latest(self.data,date(2026,6,11))
-        self.data["trade"]={"2026-04":{}}
-        with self.assertRaises(ValueError):
-            edition.validate_latest(self.data,self.today)
 
     def test_stale_market(self):
         self.data["charts"]["fx"]=[("2026-06-01",1),("2026-06-02",2)]
@@ -40,14 +36,13 @@ class Latest(unittest.TestCase):
 
 
 class Proof(unittest.TestCase):
-    def test_provenance(self):
-        row=["MOTIR","exports","수출","2026-05",10,"억 달러","https://www.motir.go.kr/test",1,"2026-06-01"]
-        self.assertEqual(edition.trade_metadata([row])["2026-05"]["unit"],"억 달러")
-        for idx in (5,6,8):
-            bad=row.copy()
-            bad[idx]=""
-            with self.assertRaises(ValueError):
-                edition.trade_metadata([bad])
+    def test_external_indicators(self):
+        rows=[("ECOS","code","수출금액지수","2026-05",101,"2020=100","https://example.org"),
+              ("MOTIR","exports","수출","2026-05",5,"억 달러","https://example.org")]
+        result=edition.external_indicators(rows)
+        self.assertEqual(len(result),1)
+        self.assertEqual(result[0]["unit"],"2020=100")
+        self.assertEqual(result[0]["period"],"2026-05")
 
     def test_check(self):
         page=["title","lead","fx",[["heading","text"]],"note","source","https://example.org"]

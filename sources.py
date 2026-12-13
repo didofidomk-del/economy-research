@@ -11,7 +11,6 @@ from urllib.parse import quote, urlsplit
 import xml.etree.ElementTree as ET
 
 import fx
-import trade
 
 FEEDS = {
     "Fed": ("policy", "https://www.federalreserve.gov/feeds/press_monetary.xml"),
@@ -69,13 +68,6 @@ def record(org, key, label, period, value, unit, url, yoy=None, released=None):
     if not math.isfinite(value) or (yoy is not None and not math.isfinite(yoy)):
         raise ValueError("Invalid number")
     return org, key, label, period, value, unit, url, yoy, released
-
-
-def ministry(read):
-    for month, url in trade.links(read(trade.INDEX).decode("utf-8-sig")):
-        stamp, items = trade.parse(read(url).decode("utf-8-sig"),month)
-        for key,(name,val,yoy) in items.items():
-            yield record("MOTIR",key,name,str(month)[:7],val,"억 달러",url,yoy,stamp)
 
 
 def key_stats(key, read):
@@ -174,7 +166,7 @@ def feed(read,org):
 
 
 def batches(today,key,read=get):
-    jobs = {"MOTIR":lambda:ministry(read), "ECOS":lambda:key_stats(key,read),
+    jobs = {"ECOS":lambda:key_stats(key,read),
             "ECB":lambda:euro(read), "UST":lambda:treasury(read,today.year),
             "TWSE":lambda:taiex(read), "companies":lambda:firms(read)}
     jobs.update({"feed."+org:lambda o=org:feed(read,o) for org in FEEDS})

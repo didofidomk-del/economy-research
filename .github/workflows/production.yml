@@ -1,5 +1,8 @@
-name: FX production
+name: Economy production
 on:
+  schedule:
+    # 07:15 Asia/Seoul on the following day
+    - cron: "15 22 * * *"
   workflow_dispatch:
     inputs:
       initialize:
