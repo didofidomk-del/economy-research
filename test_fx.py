@@ -26,7 +26,7 @@ class Collection(unittest.TestCase):
             if self.rows is None:
                 raise TimeoutError
             return json.dumps(dict(StatisticSearch=dict(list_total_count=2, row=self.rows)))
-        return fx.update(self.path, "secret-marker", date(2026, 1, 13), get=get)
+        return fx.update(self.path, "secretmarker", date(2026, 1, 13), get=get)
 
     def test_gap_and_age(self):
         rates = self.collect()["rates"]
@@ -44,7 +44,7 @@ class Collection(unittest.TestCase):
             self.assertEqual(db.execute("SELECT value,released_at FROM rates WHERE day='2026-01-01' ORDER BY revision").fetchall(),
                              [(100, None), (101, None)])
         for file in self.path.iterdir():
-            self.assertNotIn(b"secret-marker", file.read_bytes())
+            self.assertNotIn(b"secretmarker", file.read_bytes())
 
     def test_rollback(self):
         self.collect()

@@ -81,9 +81,12 @@ def restore(remote, folder, sample, initialize=False):
 
 
 def main():
-    sample = os.environ["FX_MODE"] == "sample"
+    mode = os.environ["FX_MODE"]
+    if mode not in ("production", "sample"):
+        raise ValueError("Unknown collection mode")
+    sample = mode == "sample"
     remote = "economy:" + ("sample" if sample else "production")
-    key = "sample" if sample else os.environ["ECOS_API_KEY"]
+    key = "sample" if sample else fx.production_key(os.getenv("ECOS_API_KEY"))
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
         restore(remote, folder, sample, os.getenv("INITIALIZE") == "true")

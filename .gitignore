@@ -12,3 +12,4 @@ HANDOFF.local.md
 !/test_snapshot.py
 !/README.md
 !/PRIVACY.md
+!/.github/workflows/production.yml

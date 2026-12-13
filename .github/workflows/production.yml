@@ -1,0 +1,42 @@
+name: FX production
+on:
+  workflow_dispatch:
+    inputs:
+      initialize:
+        description: Allow first run only when production storage is empty
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: fx-collection
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - run: python -m unittest -v
+      - run: sudo apt-get update -qq && sudo apt-get install -y rclone
+      - name: Restore, update and verify production rates
+        env:
+          CONFIG_B64: ${{ secrets.ECONOMY_CONFIG_B64 }}
+          FX_MODE: production
+          INITIALIZE: ${{ inputs.initialize }}
+          ECOS_API_KEY: ${{ secrets.ECOS_API_KEY }}
+        run: |
+          set -eu
+          umask 077
+          export RCLONE_CONFIG="$(mktemp)"
+          trap 'rm -f "$RCLONE_CONFIG"' EXIT
+          test -n "$CONFIG_B64"
+          printf '%s' "$CONFIG_B64" | base64 -d > "$RCLONE_CONFIG"
+          unset CONFIG_B64
+          python snapshot.py

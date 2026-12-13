@@ -15,7 +15,7 @@ class Snapshot(unittest.TestCase):
         case.collect()
         self.source = case.path
         self.store = {}
-        self.patch = patch("snapshot.rclone", self.transfer)
+        self.patch = patch("snapshot.rclone", side_effect=self.transfer)
         self.patch.start()
         self.addCleanup(self.patch.stop)
 
@@ -31,6 +31,24 @@ class Snapshot(unittest.TestCase):
             return "\n".join({k[len(src)+1:].split("/")[0] for k in self.store if k.startswith(src+"/")})
         elif op != "mkdir":
             raise AssertionError(op)
+
+    def test_invalid_credentials_stop_before_drive(self):
+        for key in ("", "sample", "SAMPLE", "invalid/path", " key"):
+            with self.subTest(key=key), patch.dict("os.environ", FX_MODE="production", ECOS_API_KEY=key):
+                with self.assertRaises(ValueError):
+                    snapshot.main()
+        snapshot.rclone.assert_not_called()
+
+    def test_production_uses_separate_storage(self):
+        with patch.dict("os.environ", FX_MODE="production", ECOS_API_KEY="mockkey", INITIALIZE="true"), \
+                patch("snapshot.restore") as restore, patch("snapshot.fx.update") as update, \
+                patch("snapshot.publish") as publish:
+            snapshot.main()
+        self.assertEqual(restore.call_args.args[0], "economy:production")
+        self.assertEqual(restore.call_args.args[2:], (False, True))
+        self.assertEqual(update.call_args.args[1], "mockkey")
+        self.assertEqual(publish.call_args.args[0], "economy:production")
+        self.assertFalse(publish.call_args.args[2])
 
     def test_incomplete_upload(self):
         version = snapshot.publish("remote", self.source, False)

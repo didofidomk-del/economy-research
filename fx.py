@@ -8,6 +8,7 @@ import os
 import sqlite3
 import tempfile
 import urllib.request
+from urllib.parse import quote
 from contextlib import closing
 from datetime import UTC, date, datetime, timedelta, timezone
 from pathlib import Path
@@ -57,10 +58,18 @@ def validate(rows, today, start=date.min):
     return values
 
 
+def production_key(key):
+    if not key or key.lower() == "sample" or not key.isprintable() or key.strip() != key or "/" in key or key in (".", ".."):
+        raise ValueError("Valid ECOS_API_KEY required")
+    return key
+
+
 def update(root, key, today, sample=False, get=fetch):
+    if not sample:
+        production_key(key)
     start = today - timedelta(days=9 if sample else 365)
     limit = 10 if sample else 366
-    url = f"{ECOS}/{key}/json/kr/1/{limit}/731Y001/D/{start:%Y%m%d}/{today:%Y%m%d}/0000001"
+    url = f"{ECOS}/{quote(key, safe='')}/json/kr/1/{limit}/731Y001/D/{start:%Y%m%d}/{today:%Y%m%d}/0000001"
     root.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(root / "fx.sqlite3", timeout=0)) as db, db:
         db.execute("BEGIN IMMEDIATE")
