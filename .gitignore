@@ -27,3 +27,6 @@ HANDOFF.local.md
 !/desk.py
 !/test_desk.py
 !/trade_cache.py
+!/edition.py
+!/test_edition.py
+!/.github/workflows/proof.yml
