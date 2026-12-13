@@ -8,3 +8,5 @@
 !/.github/workflows/
 !/.github/workflows/manual.yml
 HANDOFF.local.md
+!/snapshot.py
+!/test_snapshot.py

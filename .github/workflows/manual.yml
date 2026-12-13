@@ -1,5 +1,11 @@
 name: FX smoke test
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      persist:
+        description: Restore and save a verified Drive sample
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -8,7 +14,7 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -17,4 +23,21 @@ jobs:
         with:
           python-version: '3.14'
       - run: python -m unittest -v
-      - run: python fx.py --sample
+      - if: ${{ !inputs.persist }}
+        run: python fx.py --sample
+      - if: inputs.persist
+        run: sudo apt-get update -qq && sudo apt-get install -y rclone
+      - name: Restore, update and verify Drive sample
+        if: inputs.persist && github.ref == 'refs/heads/main'
+        env:
+          CONFIG_B64: ${{ secrets.ECONOMY_CONFIG_B64 }}
+          FX_MODE: sample
+        run: |
+          set -eu
+          umask 077
+          export RCLONE_CONFIG="$(mktemp)"
+          trap 'rm -f "$RCLONE_CONFIG"' EXIT
+          test -n "$CONFIG_B64"
+          printf '%s' "$CONFIG_B64" | base64 -d > "$RCLONE_CONFIG"
+          unset CONFIG_B64
+          python snapshot.py

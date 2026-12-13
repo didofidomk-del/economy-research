@@ -1,0 +1,98 @@
+"""Single-writer, append-only snapshots for the dedicated economy remote."""
+import hashlib
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import tempfile
+import uuid
+from contextlib import closing
+from datetime import UTC, datetime
+from pathlib import Path
+
+import fx
+
+FILES = ("fx.sqlite3", "summary.json")
+VERSION = re.compile(r"[0-9]{20}-[a-f0-9]{32}")
+
+
+def rclone(*args):
+    result = subprocess.run(["rclone", *args], capture_output=True, timeout=90)
+    if result.returncode:
+        raise RuntimeError("Storage operation failed")
+    return result.stdout.decode("utf8")
+
+
+def verify(folder, sample):
+    info = json.loads((folder / FILES[1]).read_bytes())
+    if info["sample"] is not sample or info["rates"].keys() != fx.SOURCES.keys():
+        raise ValueError("Unexpected dataset")
+    uri = (folder / FILES[0]).resolve().as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True)) as db:
+        if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+            raise ValueError("Invalid database")
+        for name, item in info["rates"].items():
+            row = db.execute("""SELECT day,value,source,unit FROM rates WHERE series=?
+                              ORDER BY day DESC,revision DESC LIMIT 1""", (name,)).fetchone()
+            if row != (item["day"], item["value"], fx.SOURCES[name], "KRW/USD"):
+                raise ValueError("Summary mismatch")
+    return {name: hashlib.sha256((folder / name).read_bytes()).hexdigest() for name in FILES}
+
+
+def download(remote, folder, expected, sample):
+    for name in FILES:
+        rclone("copyto", remote + "/" + name, str(folder / name), "--ignore-times")
+    if verify(folder, sample) != expected:
+        raise ValueError("Digest mismatch")
+
+
+def publish(remote, folder, sample):
+    digest = verify(folder, sample)
+    version = datetime.now(UTC).strftime("%Y%m%d%H%M%S%f") + "-" + uuid.uuid4().hex
+    target = remote + "/" + version
+    for name in FILES:
+        rclone("copyto", str(folder / name), target + "/" + name, "--immutable")
+    with tempfile.TemporaryDirectory() as tmp:
+        download(target, Path(tmp), digest, sample)
+        marker = Path(tmp) / "verified.json"
+        marker.write_text(json.dumps(digest), encoding="utf8")
+        rclone("copyto", str(marker), target + "/verified.json", "--immutable")
+        if json.loads(rclone("cat", target + "/verified.json")) != digest:
+            raise ValueError("Marker mismatch")
+    return version
+
+
+def restore(remote, folder, sample, initialize=False):
+    rclone("mkdir", remote)
+    entries = rclone("lsf", remote, "--dirs-only").splitlines()
+    versions = sorted((v.rstrip("/") for v in entries), reverse=True)
+    for version in versions:
+        if not VERSION.fullmatch(version):
+            continue
+        target = remote + "/" + version
+        if "verified.json" not in rclone("lsf", target).splitlines():
+            continue
+        digest = json.loads(rclone("cat", target + "/verified.json"))
+        download(target, folder, digest, sample)
+        return version
+    if entries or not initialize:
+        raise ValueError("No verified baseline")
+
+
+def main():
+    sample = os.environ["FX_MODE"] == "sample"
+    remote = "economy:" + ("sample" if sample else "production")
+    key = "sample" if sample else os.environ["ECOS_API_KEY"]
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        restore(remote, folder, sample, os.getenv("INITIALIZE") == "true")
+        fx.update(folder, key, datetime.now(fx.KST).date(), sample)
+        publish(remote, folder, sample)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception:
+        raise SystemExit("Snapshot verification failed. Check remote and credentials.") from None
