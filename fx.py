@@ -2,6 +2,7 @@
 import argparse
 import macro
 import brief
+import charts
 import csv
 import io
 import json
@@ -123,7 +124,7 @@ def update(root, key, today, sample=False, get=fetch):
             series TEXT, day TEXT, revision INTEGER, value REAL NOT NULL CHECK(value>0),
             source TEXT, unit TEXT, released_at TEXT, collected_at TEXT,
             PRIMARY KEY(series, day, revision))""")
-        result = {"as_of": str(today), "sample": sample, "rates": {}}
+        result = {"as_of": str(today), "sample": sample, "rates": {}, "charts_version": 1}
         for name, rows in [("DEXKOUS", fred(get(FRED))), ("731Y001/0000001", ecos(get(url)))]:
             values = validate(rows, today, start if name != "DEXKOUS" else date.min)
             stamp = datetime.now(UTC).isoformat()
@@ -150,7 +151,10 @@ def update(root, key, today, sample=False, get=fetch):
             json.dump(result, tmp, indent=2, allow_nan=False)
         with tempfile.NamedTemporaryFile(dir=root, delete=False, mode="w", encoding="utf8", newline="\n") as draft:
             draft.write(brief.render(result))
+        with tempfile.NamedTemporaryFile(dir=root, delete=False, mode="wb") as book:
+            book.write(charts.render(db, result).encode("utf8"))
         db.commit()
+        os.replace(book.name, root / "charts.html")
         os.replace(draft.name, root / "brief.txt")
         os.replace(tmp.name, root / "summary.json")
     return result

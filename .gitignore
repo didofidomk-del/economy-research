@@ -18,3 +18,5 @@ HANDOFF.local.md
 !/macro.py
 !/test_macro.py
 !/brief.py
+!/charts.py
+!/test_charts.py
