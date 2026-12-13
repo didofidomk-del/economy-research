@@ -40,6 +40,15 @@ class Latest(unittest.TestCase):
 
 
 class Proof(unittest.TestCase):
+    def test_provenance(self):
+        row=["MOTIR","exports","수출","2026-05",10,"억 달러","https://www.motir.go.kr/test",1,"2026-06-01"]
+        self.assertEqual(edition.trade_metadata([row])["2026-05"]["unit"],"억 달러")
+        for idx in (5,6,8):
+            bad=row.copy()
+            bad[idx]=""
+            with self.assertRaises(ValueError):
+                edition.trade_metadata([bad])
+
     def test_check(self):
         page=["title","lead","fx",[["heading","text"]],"note","source","https://example.org"]
         issue={"version":"v","editions":{"Daily":[page]}}

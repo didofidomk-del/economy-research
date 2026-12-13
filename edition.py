@@ -46,6 +46,17 @@ def promote(folder,data,content,today):
     replace_checked(folder,"economy-status.txt",json.dumps(gate).encode())
 
 
+def trade_metadata(rows):
+    metadata={}
+    for org,_,_,month,_,unit,url,_,stamp in rows:
+        if org!="MOTIR" or unit!="억 달러" or urlsplit(url).hostname!="www.motir.go.kr" or not stamp:
+            raise ValueError("Incomplete trade provenance")
+        item=dict(source="산업통상부 수출입 동향",unit=unit,url=url,release_date=stamp)
+        if metadata.setdefault(month,item)!=item:
+            raise ValueError("Inconsistent trade provenance")
+    return metadata
+
+
 def packet(folder, version):
     data = json.loads((folder/"coverage.json").read_bytes())
     if data["missing"]:
@@ -67,6 +78,9 @@ def packet(folder, version):
     if any(len(rows)<2 for rows in charts.values()):
         raise ValueError("Insufficient observations")
     return dict(version=version,date=data["as_of"],charts=charts,trade=trade,
+                trade_metadata=trade_metadata(data["trade"]),
+                trade_fields="exports 수출, imports 수입, balance 무역수지, 품목명은 해당 품목 수출액. 월별 명목 금액, 계절·조업일 미조정",
+                rate_units="미 국채 10년물과 2년물은 연 %, spread는 10년물에서 2년물을 차감한 bp",
                 rates_10y=a,rates_2y=b,domestic_copy=data["trade_mirror"],
                 brief=(folder/"brief.txt").read_text(encoding="utf8"))
 
@@ -169,9 +183,9 @@ def main():
         version=snapshot.restore("economy:production",folder,False)
         data=packet(folder,version)
         root="economy:editorial/"+version+"/"
-        path=folder/"packet.txt"
+        path=folder/"packet-v2.txt"
         path.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf8")
-        transfer(path,root+"packet.txt")
+        transfer(path,root+path.name)
         if os.environ.get("EDITORIAL_ACTION")=="promote":
             promote(folder,data,path.read_bytes(),datetime.now(snapshot.fx.KST).date())
         print("Writing packet verified",flush=True)
