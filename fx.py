@@ -1,5 +1,7 @@
 """Daily FX, policy rate, Treasury yields and broad dollar index. Run with --sample for a separate live smoke test."""
 import argparse
+import macro
+import brief
 import csv
 import io
 import json
@@ -141,11 +143,15 @@ def update(root, key, today, sample=False, get=fetch):
                 change_pct=round((prior / values[previous] - 1) * 100, 6),
                 stale=(today-current).days > 7, source=SOURCES[name], unit="KRW/USD")
         result["indicators"] = indicators(db, today, start, url, get)
+        result["macro"] = macro.collect(db, today, key, sample, get)
         if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
             raise ValueError("Database integrity failed")
         with tempfile.NamedTemporaryFile(dir=root, delete=False, mode="w", encoding="utf8") as tmp:
             json.dump(result, tmp, indent=2, allow_nan=False)
+        with tempfile.NamedTemporaryFile(dir=root, delete=False, mode="w", encoding="utf8", newline="\n") as draft:
+            draft.write(brief.render(result))
         db.commit()
+        os.replace(draft.name, root / "brief.txt")
         os.replace(tmp.name, root / "summary.json")
     return result
 

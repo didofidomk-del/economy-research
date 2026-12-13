@@ -13,7 +13,7 @@ from pathlib import Path
 
 import fx
 
-FILES = ("fx.sqlite3", "summary.json")
+FILES = ("fx.sqlite3", "summary.json", "brief.txt")
 VERSION = re.compile(r"[0-9]{20}-[a-f0-9]{32}")
 
 
@@ -47,11 +47,19 @@ def verify(folder, sample):
                                   ORDER BY day DESC,revision DESC LIMIT 1""", (name,)).fetchone()
                 if row != (item["day"], item["value"], source, unit) or (item["unit"], item["source"]) != (unit, source):
                     raise ValueError("Indicator mismatch")
-    return {name: hashlib.sha256((folder / name).read_bytes()).hexdigest() for name in FILES}
+        if "macro" in info or db.execute("SELECT 1 FROM sqlite_master WHERE name='macro'").fetchone():
+            if info.get("macro") != fx.macro.briefing(db, datetime.fromisoformat(info["as_of"]).date()):
+                raise ValueError("Macro summary mismatch")
+    names = FILES if "macro" in info else FILES[:2]
+    if "macro" in info and (folder / "brief.txt").read_bytes() != fx.brief.render(info).encode("utf8"):
+        raise ValueError("Brief mismatch")
+    return {name: hashlib.sha256((folder / name).read_bytes()).hexdigest() for name in names}
 
 
 def download(remote, folder, expected, sample):
-    for name in FILES:
+    if not isinstance(expected, dict) or set(expected) not in (set(FILES), set(FILES[:2])):
+        raise ValueError("Unexpected manifest")
+    for name in expected:
         rclone("copyto", remote + "/" + name, str(folder / name), "--ignore-times")
     if verify(folder, sample) != expected:
         raise ValueError("Digest mismatch")
@@ -61,7 +69,7 @@ def publish(remote, folder, sample):
     digest = verify(folder, sample)
     version = datetime.now(UTC).strftime("%Y%m%d%H%M%S%f") + "-" + uuid.uuid4().hex
     target = remote + "/" + version
-    for name in FILES:
+    for name in digest:
         rclone("copyto", str(folder / name), target + "/" + name, "--immutable")
     with tempfile.TemporaryDirectory() as tmp:
         download(target, Path(tmp), digest, sample)

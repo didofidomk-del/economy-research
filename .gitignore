@@ -15,3 +15,6 @@ HANDOFF.local.md
 !/.github/workflows/production.yml
 !/backup.py
 !/test_backup.py
+!/macro.py
+!/test_macro.py
+!/brief.py

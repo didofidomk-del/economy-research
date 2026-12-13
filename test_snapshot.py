@@ -50,6 +50,14 @@ class Snapshot(unittest.TestCase):
         self.assertEqual(publish.call_args.args[0], "economy:production")
         self.assertFalse(publish.call_args.args[2])
 
+    def test_brief_and_manifest_validation(self):
+        (self.source / "brief.txt").write_bytes(b"wrong")
+        with self.assertRaises(ValueError):
+            snapshot.verify(self.source, False)
+        with self.assertRaises(ValueError):
+            snapshot.download("remote", self.source, {"unexpected": "bad"}, False)
+        snapshot.rclone.assert_not_called()
+
     def test_incomplete_upload(self):
         version = snapshot.publish("remote", self.source, False)
         def damaged(op, src, *args):

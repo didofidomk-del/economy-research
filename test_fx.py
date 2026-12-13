@@ -7,6 +7,7 @@ from datetime import date
 from pathlib import Path
 
 import fx
+import test_macro
 
 
 class Collection(unittest.TestCase):
@@ -21,6 +22,9 @@ class Collection(unittest.TestCase):
 
     def collect(self):
         def get(url):
+            response = test_macro.fixture(url)
+            if response:
+                return response
             if url == fx.FRED:
                 return self.csv
             if "/722Y001/" in url:
