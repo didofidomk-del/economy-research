@@ -4,6 +4,7 @@ from html import escape
 from math import ceil, floor, log10
 
 import macro
+import asia
 
 COLORS = ("#007466", "#b44a27")
 STYLE = """
@@ -45,13 +46,13 @@ def daily(db, table, code):
     return {date.fromisoformat(day): val for day, val in db.execute(sql, (code,))}
 
 
-def panel(title, unit, lines, step=1, bars=False):
+def panel(title, unit, lines, step=1, bars=False, months=12):
     dates = sorted(set().union(*(points.keys() for _, points in lines)))
     if not dates:
         return f"<figure><h3>{title}</h3>비교 관측 부족</figure>"
     end = dates[-1]
     if step:
-        count = 8 if step == 3 else 12
+        count = 8 if step == 3 else months
         dates = [macro.shift(end, i*step) for i in range(1-count, 1)]
         labels = [macro.period(d, step) for d in dates]
     else:
@@ -140,5 +141,21 @@ def page(info, body, title):
 
 
 def render(db, info):
+    if "asia" in info:
+        cards = panels(db)
+        for region, country in [("CN", "중국"), ("TW", "대만")]:
+            lines = []
+            for suffix, name in [("CPI", "소비자"), ("PPI", "공업 생산자" if region == "CN" else "생산자")]:
+                points = asia.history(db, region+"_"+suffix)
+                lines.append((name, {d: v for d, (_,v,_) in points.items()}))
+            first = min(d for _, points in lines for d in points)
+            last = max(d for _, points in lines for d in points)
+            months = min(12, (last.year-first.year)*12+last.month-first.month+1)
+            cards.append(panel(country+" 물가상승률", "공식 발표 · 전년 동월 대비 %", lines, months=months))
+        sources = " · ".join(f'<a href="{escape(row["source"])}">{escape(row["label"])}</a>'
+                             for row in info["asia"].values())
+        grid = '<div class="grid">' + "".join(cards) + "</div>"
+        return page(info, grid+"<p><small>중국 국가통계국 · 대만 행정원 주계총처 | "+sources+"</small></p>",
+                    "한국·미국·중국·대만 경제지표 차트북")
     grid = '<div class="grid">' + "".join(panels(db)) + "</div>"
     return page(info, grid, "한미 경제지표 차트북")

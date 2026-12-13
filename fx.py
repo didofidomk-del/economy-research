@@ -3,6 +3,7 @@ import argparse
 import macro
 import brief
 import charts
+import asia
 import csv
 import io
 import json
@@ -111,7 +112,7 @@ def indicators(db, today, start, url, get):
     return result
 
 
-def update(root, key, today, sample=False, get=fetch):
+def update(root, key, today, sample=False, get=fetch, release_get=asia.fetch):
     if not sample:
         production_key(key)
     start = today - timedelta(days=9 if sample else 365)
@@ -145,6 +146,8 @@ def update(root, key, today, sample=False, get=fetch):
                 stale=(today-current).days > 7, source=SOURCES[name], unit="KRW/USD")
         result["indicators"] = indicators(db, today, start, url, get)
         result["macro"] = macro.collect(db, today, key, sample, get)
+        result["asia"] = asia.collect(db, today, release_get)
+        result["charts_version"] = 2
         if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
             raise ValueError("Database integrity failed")
         with tempfile.NamedTemporaryFile(dir=root, delete=False, mode="w", encoding="utf8") as tmp:

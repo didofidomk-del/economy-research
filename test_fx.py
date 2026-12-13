@@ -8,6 +8,7 @@ from pathlib import Path
 
 import fx
 import test_macro
+import test_asia
 
 
 class Collection(unittest.TestCase):
@@ -36,7 +37,7 @@ class Collection(unittest.TestCase):
             if self.rows is None:
                 raise TimeoutError
             return json.dumps(dict(StatisticSearch=dict(list_total_count=2, row=self.rows)))
-        return fx.update(self.path, "secretmarker", date(2026, 1, 13), get=get)
+        return fx.update(self.path, "secretmarker", date(2026, 1, 13), get=get, release_get=test_asia.fixture)
 
     def test_gap_and_age(self):
         rates = self.collect()["rates"]

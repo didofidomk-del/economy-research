@@ -20,6 +20,13 @@ def render(info):
         adjustment = "계절조정" if item["seasonally_adjusted"] else "원계열"
         lines.append(f"{item['label']} ({adjustment}) | {item['period']} | {item['value']:,} {item['unit']} | "
                      f"{basis} {change} (기준 {item['base_period']}) | {code}")
+    if "asia" in info:
+        lines.extend(["", "중국 국가통계국 · 대만 행정원 주계총처 | 월별 공식 발표"])
+        for code, row in info["asia"].items():
+            delta = "전월 자료 없음" if row["change_pp"] is None else f"전월 대비 상승률 {row['change_pp']:+.2f}%p"
+            warning = "지연 주의 | " if row["stale"] else ""
+            lines.append(f"{warning}{row['label']} | {row['period']} | 전년 동월 대비 {row['yoy_pct']:+.2f}% | {delta} | {code}")
+            lines.append(row["source"])
     lines.extend(["", "일별 지표"])
     for code, item in daily.items():
         delta = f"{item['change_bp']:+.2f}bp" if "change_bp" in item else f"{item['change_pct']:+.2f}%"

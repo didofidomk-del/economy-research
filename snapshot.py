@@ -50,8 +50,12 @@ def verify(folder, sample):
         if "macro" in info or db.execute("SELECT 1 FROM sqlite_master WHERE name='macro'").fetchone():
             if info.get("macro") != fx.macro.briefing(db, datetime.fromisoformat(info["as_of"]).date()):
                 raise ValueError("Macro summary mismatch")
+        if "asia" in info or db.execute("SELECT 1 FROM sqlite_master WHERE name='asia'").fetchone():
+            if info.get("asia") != fx.asia.summary(db, datetime.fromisoformat(info["as_of"]).date()):
+                raise ValueError("Asia summary mismatch")
         if "charts_version" in info:
-            if info["charts_version"] != 1 or (folder / "charts.html").read_bytes() != fx.charts.render(db, info).encode("utf8"):
+            version = 2 if "asia" in info else 1
+            if info["charts_version"] != version or (folder / "charts.html").read_bytes() != fx.charts.render(db, info).encode("utf8"):
                 raise ValueError("Chart mismatch")
     names = FILES if "charts_version" in info else FILES[:3] if "macro" in info else FILES[:2]
     if "macro" in info and (folder / "brief.txt").read_bytes() != fx.brief.render(info).encode("utf8"):
