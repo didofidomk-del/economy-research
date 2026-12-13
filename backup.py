@@ -119,7 +119,12 @@ def run(root):
                         raise
                     print("retry",attempt+1,end=" ",file=out,flush=True)
                     time.sleep(5*(attempt+1))
-            print("verified, copied",copied,file=out)
+            print("verified, explorer copied",copied,file=out)
+            try:
+                import storage_report
+                storage_report.report(root,REMOTE)
+            except Exception as error:
+                print("Storage report incomplete",type(error).__name__,file=out)
         except Exception as exc:
             print("failed", type(exc).__name__, file=out)
             raise

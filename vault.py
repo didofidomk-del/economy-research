@@ -2,7 +2,6 @@
 from datetime import UTC,datetime
 import hashlib
 import json
-import os
 from pathlib import Path
 import shutil
 import struct
@@ -176,3 +175,19 @@ def publish(remote,folder):
         if metadata(remote,version)!=meta:
             raise ValueError("Manifest verification failed")
     return version
+
+
+def query_remote(remote,version,org,code,first,last):
+    """Download only the column layers into a disposable query directory."""
+    meta=metadata(remote,version)
+    with tempfile.TemporaryDirectory() as tmp:
+        layers=[]
+        if meta["base"]:
+            anchor=metadata(remote,meta["base"])
+            if anchor["base"]:
+                raise ValueError("Nested anchor")
+            layers.append(Path(tmp)/"base")
+            download(remote,anchor,layers[-1],columns.FILES)
+        layers.append(Path(tmp)/"current")
+        download(remote,meta,layers[-1],columns.FILES)
+        return columns.query(layers,org,code,first,last)

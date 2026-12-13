@@ -15,6 +15,18 @@ import vault
 
 
 class Recovery(unittest.TestCase):
+    def test_projection(self):
+        from datetime import date,timedelta
+        from storage_report import inventory
+        today=date(2026,6,30)
+        files=[]
+        for i in range(1,29):
+            day=today-timedelta(days=i)
+            folder=day.strftime("%Y%m%d")+"0"*12+"-"+"a"*32
+            files.extend(dict(Path=folder+"/"+k,Size=10) for k in vault.FILES+(vault.MARK,))
+        self.assertIsNone(inventory(files[:-1],today)["forecast"])
+        self.assertEqual(inventory(files,today)["forecast"]["1"],40*365)
+
     @unittest.skipUnless(importlib.util.find_spec("duckdb"),"DuckDB required for column tests")
     def test_parquet(self):
         with tempfile.TemporaryDirectory() as tmp,patch.dict(columns.SELECT,{"test":

@@ -13,7 +13,7 @@ import test_fx
 class Backup(unittest.TestCase):
     def test_retry_transfer_only(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(backup.os.environ), \
-                patch("backup.backup_code"),patch("backup.time.sleep"), \
+                patch("backup.backup_code"),patch("backup.time.sleep"),patch("storage_report.report"), \
                 patch("backup.lightweight",side_effect=[RuntimeError(),1]) as sync:
             backup.run(Path(tmp))
             self.assertEqual(sync.call_count,2)
