@@ -110,3 +110,5 @@ PC를 종료하고 Actions에서 수집과 Drive 갱신, ChatGPT 예약에서 �
 별도 Private editorial proof 워크플로의 기본 실행은 자료 생성만 한다. proof 옵션을 켜면 같은 버전 폴더의 비공개 manuscript.json을 읽고 해당 버전의 원고만 처리한다. 원고는 데이터로만 읽는다. 일간과 주간 PDF를 생성하고 페이지 제목을 추출 대조한 뒤 원고 해시별 폴더에 저장한다. 모든 파일의 바이트가 일치해야 verified.json을 남긴다. 교정본을 최종 발행 폴더로 자동 이동하지 않는다.
 
 [Ubuntu 검증](https://github.com/didofidomk-del/economy-research/actions/runs/49081698696)에서 기존 원고로 두 PDF를 생성했다. 원격 왕복과 별도 다운로드 해시 검사 및 세 페이지 한글 배치 확인을 마쳤다. 정기 발행과 새 원고의 자동 전달은 별도 검증 대상이다.
+
+[운영 수집 연동](https://github.com/didofidomk-del/economy-research/actions/runs/49081946229)에서 수집부터 집필 자료 자동 생성까지 통과했다. PC 복원은 첫 오류 후 재시도하여 성공했고 자료 버전을 대조했다. 별도 클라우드 1회 시험에서 지정한 검증본으로 새 일간 원고를 작성하고 PDF를 Drive에 저장한 뒤 본문을 읽어 확인했다. 예약은 종료됐다. 최신 자료 자동 선택, 장기 반복 운영과 실제 전원 종료 조건은 아직 검증하지 않았다.
