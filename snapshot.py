@@ -103,7 +103,12 @@ def restore(remote, folder, sample, initialize=False):
         if not VERSION.fullmatch(version):
             continue
         target = remote + "/" + version
-        if "verified.json" not in rclone("lsf", target).splitlines():
+        names=rclone("lsf",target).splitlines()
+        if not sample and "compact.json" in names:
+            import vault
+            vault.restore(remote,version,folder)
+            return version
+        if "verified.json" not in names:
             continue
         digest = json.loads(rclone("cat", target + "/verified.json"))
         download(target, folder, digest, sample)
@@ -135,7 +140,11 @@ def main():
             import history
             info=json.loads((folder/"summary.json").read_bytes())
             history.backfill(folder,key,datetime.fromisoformat(info["as_of"]).year)
-        publish(remote, folder, sample)
+        if not sample and os.getenv("COMPACT_STORAGE")=="true":
+            import vault
+            vault.publish(remote,folder)
+        else:
+            publish(remote, folder, sample)
 
 
 if __name__ == "__main__":

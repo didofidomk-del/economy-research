@@ -43,3 +43,7 @@ HANDOFF.local.md
 !/explore.html
 !/query.js
 !/test_explore.py
+!/columns.py
+!/vault.py
+!/test_vault.py
+!/storage_report.py

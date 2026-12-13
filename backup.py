@@ -1,5 +1,6 @@
 """Read only committed production versions. Never mirror deletions."""
 import argparse
+import hashlib
 import json
 import os
 import subprocess
@@ -72,6 +73,35 @@ def sync(dest,refresh=False):
     return count
 
 
+def lightweight(root):
+    import explore
+    remote="economy:editorial/"
+    def status():
+        return json.loads(snapshot.rclone("cat",remote+"economy-status.txt"))
+    gate=status()
+    if gate["status"]!="ready":
+        raise RuntimeError("Publication pending")
+    packet=snapshot.rclone("cat",remote+"economy-latest.txt").encode()
+    if hashlib.sha256(packet).hexdigest()!=gate["sha256"]:
+        raise ValueError("Writing packet mismatch")
+    data=json.loads(packet)
+    if (data["version"],data["date"])!=(gate["version"],gate["date"]):
+        raise ValueError("Mixed versions")
+    dest=root/"Reports"
+    dest.mkdir(parents=True,exist_ok=True)
+    target=dest/explore.LATEST
+    expected=data["explorer_sha256"]
+    if target.exists() and hashlib.sha256(target.read_bytes()).hexdigest()==expected:
+        return 0
+    with tempfile.TemporaryDirectory(dir=dest) as tmp:
+        stage=Path(tmp)/target.name
+        snapshot.rclone("copyto",remote+target.name,str(stage),"--ignore-times")
+        if hashlib.sha256(stage.read_bytes()).hexdigest()!=expected or gate!=status():
+            raise ValueError("Explorer changed or damaged")
+        os.replace(stage,target)
+    return 1
+
+
 def run(root):
     root.mkdir(parents=True, exist_ok=True)
     os.environ["RCLONE_CONFIG"] = str(ROOT / ".private" / "economy.conf")
@@ -82,7 +112,7 @@ def run(root):
             backup_code(root / "Code")
             for attempt in range(3):
                 try:
-                    copied=sync(root / "DB",refresh=True)
+                    copied=lightweight(root)
                     break
                 except (RuntimeError,subprocess.TimeoutExpired):
                     if attempt==2:

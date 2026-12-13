@@ -42,12 +42,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.14'
+      - run: python -m pip install --only-binary=:all: --no-deps duckdb==2.0.1
       - run: python -m unittest -v
       - run: sudo apt-get update -qq && sudo apt-get install -y rclone
       - name: Restore, update and verify production rates
         env:
           CONFIG_B64: ${{ secrets.ECONOMY_CONFIG_B64 }}
           FX_MODE: production
+          COMPACT_STORAGE: "true"
           BACKFILL_PRICES: ${{ inputs.prices }}
           BACKFILL_MARKETS: ${{ inputs.markets }}
           BACKFILL_KOREA: ${{ inputs.korea }}
