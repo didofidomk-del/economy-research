@@ -22,3 +22,7 @@ HANDOFF.local.md
 !/test_charts.py
 !/asia.py
 !/test_asia.py
+!/sources.py
+!/trade.py
+!/desk.py
+!/test_desk.py

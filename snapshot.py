@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import fx
+import desk
 
 FILES = ("fx.sqlite3", "summary.json", "brief.txt", "charts.html")
 VERSION = re.compile(r"[0-9]{20}-[a-f0-9]{32}")
@@ -57,14 +58,20 @@ def verify(folder, sample):
             version = 2 if "asia" in info else 1
             if info["charts_version"] != version or (folder / "charts.html").read_bytes() != fx.charts.render(db, info).encode("utf8"):
                 raise ValueError("Chart mismatch")
+        extra = dict(db.execute("SELECT * FROM artifacts")) if db.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='artifacts'").fetchone() else None
     names = FILES if "charts_version" in info else FILES[:3] if "macro" in info else FILES[:2]
+    if extra is not None:
+        if extra != {n: hashlib.sha256((folder/n).read_bytes()).hexdigest() for n in desk.FILES}:
+            raise ValueError("Report mismatch")
+        names += desk.FILES
     if "macro" in info and (folder / "brief.txt").read_bytes() != fx.brief.render(info).encode("utf8"):
         raise ValueError("Brief mismatch")
     return {name: hashlib.sha256((folder / name).read_bytes()).hexdigest() for name in names}
 
 
 def download(remote, folder, expected, sample):
-    if not isinstance(expected, dict) or set(expected) not in (set(FILES), set(FILES[:3]), set(FILES[:2])):
+    if not isinstance(expected, dict) or set(expected) not in (set(FILES+desk.FILES), set(FILES), set(FILES[:3]), set(FILES[:2])):
         raise ValueError("Unexpected manifest")
     for name in expected:
         rclone("copyto", remote + "/" + name, str(folder / name), "--ignore-times")
@@ -116,6 +123,7 @@ def main():
         folder = Path(tmp)
         restore(remote, folder, sample, os.getenv("INITIALIZE") == "true")
         fx.update(folder, key, datetime.now(fx.KST).date(), sample)
+        desk.update(folder, key)
         publish(remote, folder, sample)
 
 

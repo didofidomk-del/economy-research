@@ -42,7 +42,7 @@ class Snapshot(unittest.TestCase):
     def test_production_uses_separate_storage(self):
         with patch.dict("os.environ", FX_MODE="production", ECOS_API_KEY="mockkey", INITIALIZE="true"), \
                 patch("snapshot.restore") as restore, patch("snapshot.fx.update") as update, \
-                patch("snapshot.publish") as publish:
+                patch("snapshot.desk.update"), patch("snapshot.publish") as publish:
             snapshot.main()
         self.assertEqual(restore.call_args.args[0], "economy:production")
         self.assertEqual(restore.call_args.args[2:], (False, True))
