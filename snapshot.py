@@ -107,6 +107,7 @@ def restore(remote, folder, sample, initialize=False):
             continue
         digest = json.loads(rclone("cat", target + "/verified.json"))
         download(target, folder, digest, sample)
+        (folder/"verified.json").write_text(json.dumps(digest),encoding="utf8")
         return version
     if entries or not initialize:
         raise ValueError("No verified baseline")

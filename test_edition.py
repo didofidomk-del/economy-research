@@ -6,6 +6,28 @@ import json
 
 
 class Latest(unittest.TestCase):
+    def test_monthly_history(self):
+        points={f"{i}-03":i-2000 for i in range(2019,2027)}
+        points["2026-03"]=1000
+        points["2024-04"]=900
+        stats=edition.baseline(points,"2026-03",5,True)
+        self.assertEqual((stats["median"],stats["count"],stats["maximum"]),(23,5,25))
+        del points["2023-03"]
+        self.assertIsNone(edition.baseline(points,"2026-03",5,True))
+
+    def test_market_baseline(self):
+        from datetime import timedelta
+        end=date(2024,2,29)
+        points={str(end-timedelta(days=i)):i for i in range(370)}
+        stats=edition.baseline(points,str(end),1)
+        self.assertEqual(stats["minimum"],1)
+        self.assertEqual(stats["first"],"2023-02-28")
+        self.assertIsNone(edition.baseline(points,str(end),5))
+
+    def test_mixed_snapshots(self):
+        with self.assertRaises(ValueError):
+            edition.enrich(self.data,{"version":"other","asof":str(self.today)})
+
     def setUp(self):
         self.today=date(2026,6,10)
         self.data=dict(version="0"*20+"-"+"a"*32,date="2026-06-10",

@@ -31,7 +31,7 @@ def backup_code(dest):
             os.replace(stage, archive)
 
 
-def sync(dest):
+def sync(dest,refresh=False):
     dest.mkdir(parents=True, exist_ok=True)
     paths = snapshot.rclone("lsf", REMOTE, "-R", "--files-only", "--include", "verified.json")
     versions = sorted({v for line in paths.splitlines() for v, _, file in [line.partition("/")]
@@ -66,6 +66,9 @@ def sync(dest):
             else:
                 stage.rename(folder)
         count += 1
+    if refresh:
+        import explore
+        explore.refresh(dest/versions[-1],dest.parent/"Reports")
     return count
 
 
@@ -79,7 +82,7 @@ def run(root):
             backup_code(root / "Code")
             for attempt in range(3):
                 try:
-                    copied=sync(root / "DB")
+                    copied=sync(root / "DB",refresh=True)
                     break
                 except (RuntimeError,subprocess.TimeoutExpired):
                     if attempt==2:

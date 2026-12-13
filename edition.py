@@ -10,6 +10,65 @@ import tempfile
 from urllib.parse import urlsplit
 
 import snapshot
+import explore
+from statistics import median
+from datetime import timedelta
+
+
+def baseline(points,period,years,monthly=False):
+    """Prior observations only. Monthly comparisons use the same calendar month."""
+    day=date.fromisoformat(period+("-01" if monthly else ""))
+    start=snapshot.fx.macro.shift(day.replace(day=1),-12*years)
+    if not monthly:
+        start=start.replace(day=min(day.day,(snapshot.fx.macro.shift(start,1)-timedelta(days=1)).day))
+    lo=str(start)[:len(period)]
+    sample=sorted((d,v) for d,v in points.items() if lo<=d<period
+                  and (not monthly or d[5:7]==period[5:7]))
+    if monthly:
+        if len(sample)!=years:
+            return None
+    elif len(sample)<200*years or sample[0][0]>str(start+timedelta(days=14)):
+        return None
+    values=[v for d,v in sample]
+    return dict(first=sample[0][0],last=sample[-1][0],count=len(values),
+                median=round(median(values),5),minimum=min(values),maximum=max(values))
+
+
+def enrich(packet,dataset):
+    if (packet["version"],packet["date"])!=(dataset["version"],dataset["asof"]):
+        raise ValueError("Different explorer and packet versions")
+    data=dataset["data"]
+    if len(data)!=232 or len(packet["external"])!=5:
+        raise ValueError("Incomplete long-run inputs")
+    ten,two=data["DGS10"]["points"],data["DGS2"]["points"]
+    spread={d:round(100*(ten[d]-two[d]),2) for d in ten.keys() & two.keys()}
+    notes=["장기 비교 기준은 최신 관측일을 제외한 직전 5년과 10년의 관측일입니다."]
+    context={}
+    for key,label,unit,points,codes in [
+            ("fx","원·달러 매매기준율","원",data["731Y001/0000001"]["points"],["731Y001/0000001"]),
+            ("spread","미 국채 10년물과 2년물의 금리 차","bp",spread,["DGS10","DGS2"])]:
+        day,value=packet["charts"][key][-1]
+        if max(points)!=day or points[day]!=value:
+            raise ValueError("Market basis mismatch")
+        stats={str(n):baseline(points,day,n) for n in (5,10)}
+        context[key]=dict(period=day,value=value,unit=unit,prior_years=stats,
+                          sources=[data[k]["url"] for k in codes])
+        for n,s in stats.items():
+            if s:
+                notes.append(f"{label}({day}) {value:,.2f}{unit}. 직전 {n}년 중앙값 "
+                             f"{s['median']:,.2f}{unit}, 범위 {s['minimum']:,.2f}~{s['maximum']:,.2f}{unit} "
+                             f"({s['first']}~{s['last']}, {s['count']:,}일).")
+    for item in packet["external"]:
+        series=data[item["label"]]
+        points=series["points"]
+        p=item["period"]
+        if series["unit"]!=item["unit"].strip() or max(points)!=p:
+            raise ValueError("External series mismatch")
+        item["previous_year_same_month"]=points.get(str(int(p[:4])-1)+p[4:])
+        item["previous_five_same_months"]=baseline(points,p,5,True)
+    packet["external_note"]+=" previous_five_same_months는 직전 5개 연도의 같은 달만 비교한 통계입니다. 자료가 부족하면 비교를 생략합니다."
+    packet["long_term"]=context
+    packet["brief"]+="\n\n"+"\n".join(notes)
 
 
 def validate_latest(data,today):
@@ -163,11 +222,20 @@ def main():
         print("Checking snapshot",flush=True)
         version=snapshot.restore("economy:production",folder,False)
         data=packet(folder,version)
+        promoting=os.environ.get("EDITORIAL_ACTION")=="promote"
+        if promoting:
+            dataset=explore.extract(folder)
+            dataset["version"]=version
+            enrich(data,dataset)
+            validate_latest(data,datetime.now(snapshot.fx.KST).date())
+            viewer=explore.render(dataset)
+            data["explorer_sha256"]=hashlib.sha256(viewer).hexdigest()
         root="economy:editorial/"+version+"/"
-        path=folder/"packet-v3.txt"
-        path.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf8")
+        path=folder/("packet-v4.txt" if promoting else "packet-v3.txt")
+        path.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf8",newline="\n")
         transfer(path,root+path.name)
-        if os.environ.get("EDITORIAL_ACTION")=="promote":
+        if promoting:
+            replace_checked(folder,explore.LATEST,viewer)
             promote(folder,data,path.read_bytes(),datetime.now(snapshot.fx.KST).date())
         print("Writing packet verified",flush=True)
         if os.environ.get("PROOF")!="true":

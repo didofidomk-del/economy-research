@@ -9,6 +9,7 @@ import history
 import snapshot
 
 ROOT=Path(__file__).parent
+LATEST="economy-explorer.html"
 
 
 def series(db,summary,detail,org,key,mode):
@@ -53,14 +54,38 @@ def extract(folder):
     return dict(asof=summary["as_of"],version=folder.name,data=data)
 
 
-def build(folder,out):
-    payload=json.dumps(extract(folder),ensure_ascii=False,allow_nan=False,separators=(",",":"))
+def render(dataset):
+    payload=json.dumps(dataset,ensure_ascii=False,allow_nan=False,separators=(",",":"))
     template=(ROOT/"explore.html").read_text(encoding="utf8")
     engine=(ROOT/"query.js").read_text(encoding="utf8")
     html=template.replace("/*ENGINE*/",engine).replace("/*PAYLOAD*/",payload.replace("<",r"\u003c"))
+    return html.encode("utf8")
+
+
+def build(folder,out):
+    content=render(extract(folder))
     out.parent.mkdir(parents=True,exist_ok=True)
-    with out.open("x",encoding="utf8") as f:
-        f.write(html)
+    with out.open("xb") as f:
+        f.write(content)
+
+
+def refresh(folder,dest):
+    import os
+    import tempfile
+    dataset=extract(folder)
+    if len(dataset["data"])!=232 or dataset["version"]!=folder.name:
+        raise ValueError("Incomplete explorer")
+    content=render(dataset)
+    dest.mkdir(parents=True,exist_ok=True)
+    target=dest/LATEST
+    if target.exists() and target.read_bytes()==content:
+        return
+    with tempfile.TemporaryDirectory(dir=dest) as tmp:
+        stage=Path(tmp)/LATEST
+        stage.write_bytes(content)
+        if stage.read_bytes()!=content:
+            raise ValueError("Explorer write failed")
+        os.replace(stage,target)
 
 
 if __name__=="__main__":

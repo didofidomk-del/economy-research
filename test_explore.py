@@ -7,6 +7,21 @@ import explore
 
 
 class Explore(unittest.TestCase):
+    def test_local_refresh(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        sample={"version":"new","data":dict.fromkeys(range(232),1)}
+        with TemporaryDirectory() as tmp,patch("explore.extract",return_value=sample):
+            dest=Path(tmp)
+            target=dest/explore.LATEST
+            target.write_bytes(b"old")
+            with patch("os.replace",side_effect=OSError),self.assertRaises(OSError):
+                explore.refresh(Path("new"),dest)
+            self.assertEqual(target.read_bytes(),b"old")
+            explore.refresh(Path("new"),dest)
+            self.assertEqual(target.read_bytes(),explore.render(sample))
+
     def test_latest(self):
         db=sqlite3.connect(":memory:")
         self.addCleanup(db.close)
