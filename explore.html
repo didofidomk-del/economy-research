@@ -1,0 +1,121 @@
+<!doctype html><html lang="ko"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>경제 시계열 조회</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f5f6;color:#173341;font:15px/1.6 'Malgun Gothic',sans-serif;word-break:keep-all}
+main{max-width:1150px;margin:auto;padding:28px}header,form,.line{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+header{border-top:5px solid #125c62;padding:15px 0;color:#176665;letter-spacing:.06em}h1{margin:12px 0 16px;font-size:32px}h2{margin:6px 0 10px;font-size:23px}
+input,button,select{font:inherit;border:1px solid #b3c6ca;border-radius:7px;background:white;color:inherit;padding:10px}
+input{flex:1;min-width:160px}button{cursor:pointer}button:hover{border-color:#027775;background:#ecf9f9}
+.primary{background:#075f60;color:white;padding:11px 23px;border:0}.primary:hover{background:#0b7476}
+#examples{margin:12px 0}#examples button{font-size:13px;padding:6px 12px;margin:0 7px 6px 0}
+details{margin:8px 0 20px}summary{cursor:pointer;color:#126563}select{width:100%;margin:8px 0}
+article{padding:24px;background:white;border:1px solid #d6e1e4;border-radius:10px}
+small,footer,#notes,p{color:#506674;font-size:13px}a{color:#086761}svg{width:100%;display:block;font:13px Arial,sans-serif}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;white-space:nowrap}
+td,th{padding:7px 14px;border-bottom:1px solid #e0e7ea;text-align:right}th{background:#eaf1f3;position:sticky;top:0}td:first-child,th:first-child{text-align:left}
+#scroll{max-height:410px;overflow:auto;margin-top:10px}tr:hover{background:#f0f8f7}#err{color:#a63218}footer{padding:16px 0}#legend span{margin-right:18px;font-weight:bold}
+@media(max-width:640px){main,article{padding:12px}h1{font-size:25px}#plot{overflow:auto}svg{min-width:680px}}
+</style>
+<main><header><b>ECONOMY RESEARCH　/　DATA</b><span id="stamp"></span></header>
+<h1>경제 시계열 조회</h1>
+<form id="form"><input id="ask" aria-label="질문" required><button class="primary">조회</button></form>
+<div id="examples"></div>
+<details><summary>지표 목록에서 선택하기</summary>
+<p>검색한 뒤 항목을 두 번 누르거나 추가 버튼을 누르세요. 같은 주기와 단위로 최대 4개까지 선택할 수 있습니다. 기간은 질문 끝에 붙이세요.</p>
+<input id="search" placeholder="지표명, 코드, 기관 검색" aria-label="지표 검색"><select size="7" id="list" aria-label="지표 목록"></select>
+<button id="add">질문에 추가</button> <button id="clear">질문 지우기</button></details>
+<div id="err" role="alert"></div>
+<article id="result"><div class="line"><small id="meta"></small><button id="save">표 내려받기 · CSV</button></div>
+<h2 id="title"></h2><div id="legend"></div><div id="plot"></div><div id="notes"></div>
+<p id="sources"></p><div class="line"><b>관측값</b><button id="order">최신순 ↓</button></div><div id="scroll"><table id="table"></table></div></article>
+<footer>이 파일은 생성 시점의 검증된 DB 사본입니다. 이후 발표분은 자동으로 반영되지 않습니다. 빈칸은 미관측이며 0과 구분됩니다. 그래프에는 원계열을 표시하고 금리차는 표에서 제공합니다.</footer></main>
+<script id="payload" type="application/json">/*PAYLOAD*/</script>
+<script>
+/*ENGINE*/
+const db=JSON.parse(document.getElementById("payload").textContent);
+const el=id=>document.getElementById(id);
+const colors=["#007773","#bf531e","#6654a6","#916e0b"];
+const esc=v=>String(v).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;");
+const num=v=>v==null?"—":v.toLocaleString("ko-KR",{maximumFractionDigits:5,minimumFractionDigits:2});
+function chart(r){
+ const vals=r.rows.flatMap(row=>row.slice(1,r.lines.length+1).filter(v=>v!=null));
+ const low=Math.min(...vals),high=Math.max(...vals),margin=(high-low||1)*.08;
+ const min=low-margin,max=high+margin;
+ const y=v=>+(20+246*(max-v)/(max-min)).toFixed(2);
+ const X=i=>+(r.rows.length===1?530:90+865*i/(r.rows.length-1)).toFixed(2);
+ let svg='<svg viewBox="0 0 1000 313" role="img" aria-label="시계열 추이">';
+ for(let i=0;i<=4;i++){
+  const v=low+(high-low)*i/4;
+  svg+='<path d="M84 '+y(v)+'H962" stroke="#e2eaec"/><text x="78" y="'+(y(v)+4)+'" text-anchor="end" fill="#526a76">'+num(v)+'</text>';
+  if(low===high)break;
+ }
+ if(low<0&&high>0)svg+='<path d="M84 '+y(0)+'H962" stroke="#82979f"/>';
+ for(const i of new Set(Array.from({length:7},(_,j)=>Math.round(j*(r.rows.length-1)/6))))
+  svg+='<text x="'+X(i)+'" y="293" text-anchor="middle" fill="#526a76">'+esc(r.rows[i][0])+'</text>';
+ r.lines.forEach((s,j)=>{
+  let path="",prev=null;
+  r.rows.forEach(([p,...vs],i)=>{
+   const v=vs[j];
+   if(v==null){prev=null;return}
+   const k=p.length===4?+p:p.includes("Q")?+p.slice(0,4)*4+Number(p[5]):p.length===7?+p.slice(0,4)*12+Number(p.slice(5)):Date.parse(p)/86400000;
+   const move=prev===null||k-prev>(p.length===10?10:1);
+   path+=(move?"M":"L")+X(i)+" "+y(v);prev=k;
+   if(r.rows.length<=140||move)svg+='<circle cx="'+X(i)+'" cy="'+y(v)+'" r="2.7" fill="'+colors[j]+'"><title>'+esc(p+" · "+s.label+" "+num(v))+'</title></circle>';
+  });
+  svg+='<path fill="none" stroke="'+colors[j]+'" stroke-width="2" d="'+path+'"/>';
+ });
+ return svg+"</svg>";
+}
+let active,desc=true;
+function table(){
+ const rows=desc?[...active.rows].reverse():active.rows;
+ el("table").innerHTML="<thead><tr>"+active.labels.map(l=>"<th>"+esc(l)+"</th>").join("")+"</tr></thead><tbody>"+rows.map(([p,...vs])=>"<tr><td>"+esc(p)+"</td>"+vs.map(v=>"<td>"+num(v)+"</td>").join("")+"</tr>").join("")+"</tbody>";
+ el("scroll").scrollTop=0;el("order").textContent=desc?"최신순 ↓":"과거순 ↑";
+}
+function run(q){
+ el("ask").value=q;el("result").hidden=true;el("err").textContent="";
+ try{
+  const r=query(db,q);active=r;
+  el("meta").textContent=[r.mode,r.rows[0][0]+" — "+r.rows.at(-1)[0],r.rows.length.toLocaleString()+({"연간":"개 연도","월간":"개월","분기":"개 분기","일간":"개 관측일"})[r.mode]].join("　·　");
+  el("title").textContent=r.lines.map(s=>s.label).join(" / ");
+  el("legend").innerHTML=r.lines.map((s,i)=>'<span style="color:'+colors[i]+'">● '+esc(s.label+" · "+s.unit)+'</span>').join("");
+  el("plot").innerHTML=chart(r);
+  el("notes").textContent=r.notes.join(" ");
+  el("sources").replaceChildren("출처　");
+  for(const s of r.lines){
+   const a=document.createElement("a");a.textContent=s.org+" · "+s.key+"　";
+   if(s.url.startsWith("https://"))a.href=s.url;a.target="_blank";a.rel="noreferrer";el("sources").append(a);
+  }
+  table();el("result").hidden=false;
+ }catch(e){el("err").textContent=e.message}
+}
+el("stamp").textContent=db.asof+" 기준　·　"+(Object.keys(db.data).length-1)+"개 지표 + 공식 연평균";
+examples.forEach((q,i)=>{
+ const b=document.createElement("button");b.textContent=["원·달러 연평균","한미 물가상승률","미국 장단기 국채","중국·대만 생산자물가"][i];
+ b.onclick=()=>run(q);el("examples").append(b);
+});
+function list(){
+ el("list").replaceChildren();
+ for(const [k,s] of Object.entries(db.data)){
+  const t=[s.org,s.label,s.mode,s.unit,k].join("　·　");
+  if(clean(t).includes(clean(el("search").value)))el("list").add(new Option(t,k));
+ }
+ el("list").selectedIndex=0;
+}
+el("form").onsubmit=e=>{e.preventDefault();run(el("ask").value)};
+el("search").oninput=list;
+el("list").ondblclick=el("add").onclick=()=>{
+ const k=el("list").value;if(!k)return;
+ if(!el("ask").value.includes("["))el("ask").value="";
+ el("ask").value+="["+k+"] ";el("ask").focus();
+};
+el("clear").onclick=()=>el("ask").value="";
+el("order").onclick=()=>{desc=!desc;table()};
+el("save").onclick=()=>{
+ const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv(active)],{type:"text/csv;charset=utf-8"}));
+ a.download="economy-"+db.asof+".csv";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+};
+list();run(examples[0]);
+</script></html>

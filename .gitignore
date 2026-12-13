@@ -39,3 +39,7 @@ HANDOFF.local.md
 !/test_markets.py
 !/prices.py
 !/test_prices.py
+!/explore.py
+!/explore.html
+!/query.js
+!/test_explore.py
