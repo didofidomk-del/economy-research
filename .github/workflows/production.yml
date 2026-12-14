@@ -3,8 +3,14 @@ on:
   schedule:
     # 07:15 Asia/Seoul on the following day
     - cron: "15 22 * * *"
+    # 07:35 KST recovery check only, using the same concurrency group
+    - cron: "35 22 * * *"
   workflow_dispatch:
     inputs:
+      audit_only:
+        description: Check the scheduled collection gate without changing any files
+        type: boolean
+        default: false
       prices:
         description: Backfill national CPI and PPI monthly annual changes for China and Taiwan
         type: boolean
@@ -49,6 +55,8 @@ jobs:
         env:
           CONFIG_B64: ${{ secrets.ECONOMY_CONFIG_B64 }}
           FX_MODE: production
+          EVENT_KIND: ${{ github.event_name }}
+          AUDIT_ONLY: ${{ inputs.audit_only }}
           COMPACT_STORAGE: "true"
           BACKFILL_PRICES: ${{ inputs.prices }}
           BACKFILL_MARKETS: ${{ inputs.markets }}
@@ -64,6 +72,14 @@ jobs:
           test -n "$CONFIG_B64"
           printf '%s' "$CONFIG_B64" | base64 -d > "$RCLONE_CONFIG"
           unset CONFIG_B64
+          if [ "$EVENT_KIND" = schedule ] || [ "$AUDIT_ONLY" = true ]; then
+            decision="$(python schedule_guard.py)"
+            echo "Scheduled collection check — $decision"
+            if [ "$AUDIT_ONLY" = true ] || [ "$decision" = skip ]; then
+              exit 0
+            fi
+            test "$decision" = collect
+          fi
           EDITORIAL_ACTION=begin python edition.py
           python snapshot.py
           EDITORIAL_ACTION=promote python edition.py

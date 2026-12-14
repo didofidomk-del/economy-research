@@ -49,3 +49,5 @@ HANDOFF.local.md
 !/storage_report.py
 !/provider_catalog.py
 !/test_provider_catalog.py
+!/schedule_guard.py
+!/test_schedule_guard.py
