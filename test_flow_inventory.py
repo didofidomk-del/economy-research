@@ -4,6 +4,24 @@ import flow_inventory as h
 
 
 class Inventory(unittest.TestCase):
+    def test_restore_structure_requires_matching_version(self):
+        job = ['OECD','',['A','OLD','1'],['A','D','1']]
+        other = ['OECD','',['A','NEW','1'],['A','D','1']]
+        index = h.previous_structures([job,other],{0:'prior'})
+        self.assertEqual(index[h.urls(other)[0]],0)
+        raw = h.io.BytesIO()
+        with h.zipfile.ZipFile(raw,'w') as z:
+            z.writestr('meta.json',h.json.dumps(dict(job=job,sources=h.urls(job),dimensions=['AREA'])))
+        with h.tempfile.TemporaryDirectory() as tmp, patch.object(h,'rclone'):
+            path=h.Path(tmp)
+            (path/'prior.zip').write_bytes(raw.getvalue())
+            name=h.digest(raw.getvalue())+'.zip'
+            self.assertEqual(h.restore_dimensions(path,'remote',name,job),['AREA'])
+            with self.assertRaises(ValueError):
+                h.restore_dimensions(path,'remote',name,other)
+        other[3][2]='2'
+        self.assertNotIn(h.urls(other)[0],index)
+
     def test_separate_budgets(self):
         used=h.Counter(OECD=47,BIS=48)
         self.assertFalse(h.eligible(used,'OECD',2,168))

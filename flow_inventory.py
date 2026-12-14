@@ -163,6 +163,25 @@ def eligible(used, org, cost, limit):
     return used[org]+cost <= CAPS[org] and sum(used.values())+cost <= limit
 
 
+def previous_structures(jobs, done):
+    result = {}
+    for pos in sorted(done):
+        result[urls(jobs[pos])[0]] = pos
+    return result
+
+
+def restore_dimensions(folder, remote, name, job):
+    path = folder/'prior.zip'
+    rclone('copyto',remote+'/'+name,str(path),'--ignore-times')
+    check(digest(path.read_bytes()) == name[-68:-4])
+    with zipfile.ZipFile(path) as z:
+        meta = json.loads(z.read('meta.json'))
+    check(meta['job']==job and meta['sources'][0]==urls(job)[0])
+    dims = meta['dimensions']
+    check(dims and len(dims)==len(set(dims)))
+    return dims
+
+
 def report(path, folder, jobs, done, review):
     local = folder/'verified'
     names = list(done.values())
@@ -202,6 +221,7 @@ def run(limit, output=None):
         review = {int(n[:-4]) for n in rclone('lsf',REMOTE+'/review','--files-only').splitlines()
                   if re.fullmatch(r'\d+\.txt',n)} - done.keys()
         cache, pending, blocked = {}, {}, set()
+        previous = previous_structures(jobs,done)
         used = Counter()
         cooldown = False
         end = time.monotonic()+35*60
@@ -212,12 +232,15 @@ def run(limit, output=None):
             if time.monotonic()>=end or sum(used.values())>=limit:
                 break
             org = job[0]
-            if not eligible(used,org,1+(structure not in cache),limit):
+            if not eligible(used,org,1+(structure not in cache and structure not in previous),limit):
                 continue
             if org=='OECD' and not used[org]:
                 if cooldown or not reserve_oecd(folder):
                     cooldown = True
                     continue
+            if structure not in cache and structure in previous:
+                prior = previous[structure]
+                cache[structure] = restore_dimensions(folder,remote,done[prior],jobs[prior])
             try:
                 if structure not in cache:
                     used[org] += 1
