@@ -55,6 +55,9 @@ HANDOFF.local.md
 !/combined.py
 !/catalog_db.py
 !/series_keys.py
+!/flow_inventory.py
+!/test_flow_inventory.py
+!/.github/workflows/flow-inventory.yml
 !/sdmx_history.py
 !/test_sdmx_history.py
 !/.github/workflows/sdmx-history.yml
