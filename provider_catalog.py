@@ -127,10 +127,48 @@ def profile(archive,target,year):
     return counts
 
 
+PILOT={"IMF":["WEO","CPI"],"OECD":["DSD_STES@DF_CLI"],"BIS":["WS_DSR","WS_EER","WS_TC"]}
+
+
+def dimensions(doc,ref):
+    structure,=[x for x in sources.xml(doc).findall(".//{*}DataStructure")
+                if all(x.get(k)==ref[k] for k in ("id","agencyID","version"))]
+    raw=structure.findall(".//{*}DimensionList/{*}Dimension")
+    dims=sorted((int(x.attrib["position"]),x.attrib["id"]) for x in raw)
+    if (not dims or dims[0][0] not in (0,1) or len(set(k for _,k in dims))!=len(dims)
+            or [i for i,_ in dims]!=list(range(dims[0][0],dims[0][0]+len(dims)))):
+        raise ValueError("Invalid dimension order")
+    return [k for _,k in dims]
+
+
+def structure_catalog(target,get=download):
+    rows=[]
+    for org,keys in PILOT.items():
+        flows=sources.xml(get(FLOW[org])).findall(".//{*}Dataflow")
+        for key in keys:
+            flow,=[f for f in flows if f.get("id")==key]
+            ref=flow.find("{*}Structure/{*}Ref").attrib
+            fields=[ref[k] for k in ("agencyID","id","version")]
+            if not all(re.fullmatch(r"[A-Za-z0-9_@.-]+",k) and k not in (".","..") for k in fields):
+                raise ValueError("Invalid structure reference")
+            url=FLOW[org].split("dataflow/")[0]+"datastructure/"+"/".join(fields)+"?references=none"
+            order=dimensions(get(url),ref)
+            rows.append([org,key,flow.attrib["version"],*fields,len(order),".".join(order),url])
+    with Path(target).open("x",encoding="utf-8-sig",newline="") as f:
+        w=csv.writer(f)
+        w.writerow(["포털","통계표","버전","제공자","구조 코드","구조 버전","차원 수","조회 키 순서","공식 구조 URL"])
+        w.writerows(map(safe,rows))
+
+
 if __name__=="__main__":
     import argparse
     parser=argparse.ArgumentParser()
     parser.add_argument("archive",type=Path)
-    path=parser.parse_args().archive
+    parser.add_argument("--structures",action="store_true")
+    args=parser.parse_args()
+    path=args.archive
+    if args.structures:
+        structure_catalog(path)
+        raise SystemExit(0)
     build(path)
     profile(path,path.with_suffix(".csv"),datetime.now(UTC).year)

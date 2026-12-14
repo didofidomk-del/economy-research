@@ -4,6 +4,15 @@ import provider_catalog as c
 
 
 class Catalog(unittest.TestCase):
+    def test_dimensions(self):
+        xml=b'<r><DataStructure id="A" agencyID="B" version="1"><DimensionList><Dimension id="time" position="1"/><Dimension id="place" position="0"/></DimensionList></DataStructure></r>'
+        ref=dict(id="A",agencyID="B",version="1")
+        self.assertEqual(c.dimensions(xml,ref),["place","time"])
+        with self.assertRaises(ValueError):
+            c.dimensions(xml.replace(b'position="0"',b'position="1"'),ref)
+        with self.assertRaises(ValueError):
+            c.dimensions(xml,ref|dict(version="2"))
+
     def test_update_year(self):
         with c.tempfile.TemporaryDirectory() as tmp:
             target=c.Path(tmp)/"example.zip"
