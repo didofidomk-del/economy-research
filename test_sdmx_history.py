@@ -1,8 +1,38 @@
 import unittest
+import importlib.util
 import sdmx_history as h
 
 
 class History(unittest.TestCase):
+    def test_explicit_empty_is_not_an_omitted_series(self):
+        raw = b'<r><DataSet SECURITY_CLASSIFICATION="PUB" ACCESS_SHARING_LEVEL="PUBLIC_OPEN"><Series COUNTRY="A" INDICATOR="X" FREQUENCY="A"/></DataSet></r>'
+        empty = set()
+        self.assertEqual(list(h.normalize('WEO',['A.X.A'],raw,empty)),[])
+        self.assertEqual(empty,{'A.X.A'})
+        with self.assertRaises(ValueError):
+            list(h.normalize('WEO',['A.X.A','B.X.A'],raw,set()))
+
+    @unittest.skipUnless(importlib.util.find_spec('duckdb'), 'DuckDB required')
+    def test_combined_country_archive(self):
+        jobs = [('WEO',c+'..A',[c+'.X.A']) for c in ['AAA','BBB']]
+        raw = (b'<r><DataSet SECURITY_CLASSIFICATION="PUB" ACCESS_SHARING_LEVEL="PUBLIC_OPEN">'
+               b'<Series COUNTRY="BBB" INDICATOR="X" FREQUENCY="A"><Obs TIME_PERIOD="2001" OBS_VALUE="2"/></Series>'
+               b'<Series COUNTRY="AAA" INDICATOR="X" FREQUENCY="A"><Obs TIME_PERIOD="2000" OBS_VALUE="1"/></Series>'
+               b'</DataSet></r>')
+        with h.tempfile.TemporaryDirectory() as tmp, h.columns.connect() as db:
+            parts = h.split_response(db,h.Path(tmp),jobs,[0,1],raw,'2002-01-01T00:00:00Z')
+            for pos, data in parts.items():
+                with h.zipfile.ZipFile(h.io.BytesIO(data)) as z:
+                    meta = h.json.loads(z.read('meta.json'))
+                    self.assertEqual(meta['codes'],jobs[pos][2])
+                    self.assertIn('AAA+BBB..A',meta['request_url'])
+                    path = h.Path(tmp)/f'{pos}.parquet'
+                    path.write_bytes(z.read('rows.parquet'))
+                    self.assertEqual(db.execute('SELECT series, numeric_value FROM read_parquet(?)',
+                                     [str(path)]).fetchall(),[(jobs[pos][2][0],pos+1)])
+            with self.assertRaises(ValueError):
+                h.split_response(db,h.Path(tmp),jobs,[0,1],raw.replace(b'BBB',b'AAA'),'test')
+
     def test_coalescing(self):
         jobs = [('CPI',a+'....',[a+'.code']) for a in ['AAA','BBB','CCC']]
         jobs += [('EER','M...',['a']),('EER','D...XX',['b']),('EER','D...YY',['c'])]
