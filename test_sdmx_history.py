@@ -3,6 +3,13 @@ import sdmx_history as h
 
 
 class History(unittest.TestCase):
+    def test_daily_eer_missing(self):
+        raw = b'<r><DataSet><Series FREQ="D" EER_TYPE="N" EER_BASKET="B" REF_AREA="X"><Obs TIME_PERIOD="2020-01-01" OBS_VALUE="NaN" OBS_STATUS="H" OBS_CONF="F"/></Series></DataSet></r>'
+        row, = h.normalize('EER',['D.N.B.X'],raw)
+        self.assertEqual((row[2],row[3],row[6]),(None,'missing','H'))
+        with self.assertRaises(ValueError):
+            list(h.normalize('EER',['D.N.B.X'],raw.replace(b'"H"',b'"A"')))
+
     def test_partition(self):
         keys = dict(DSR=['a'], TC=['a'], CLI=['x'], EER=['D.N.B.AT','M.N.B.AT'],
                     CPI=['KOR.a','GBR.a'],WEO=['USA.x','JPN.x','KOR.x','DEU.x'])

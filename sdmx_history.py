@@ -146,7 +146,7 @@ def normalize(k, expected, raw):
         value = row.get('OBS_VALUE')
         status = row.get('OBS_STATUS', row.get('STATUS',''))
         kind = 'reported'
-        if status == 'M' and value == 'NaN':
+        if value == 'NaN' and (status == 'M' or (k == 'EER' and freq == 'D' and status == 'H')):
             value = None
         if value in ('',None):
             kind = 'missing'
