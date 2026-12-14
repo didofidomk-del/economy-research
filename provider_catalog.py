@@ -1,0 +1,101 @@
+"""Read public dataflow and series metadata, without fetching observations."""
+from datetime import datetime,UTC
+import csv
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+import zipfile
+
+import sources
+
+FLOW={
+ "IMF":"https://api.imf.org/external/sdmx/2.1/dataflow/all/all/latest?references=none",
+ "OECD":"https://sdmx.oecd.org/public/rest/dataflow/all/all/latest?references=none",
+ "BIS":"https://stats.bis.org/api/v1/dataflow/all/all/latest?references=none",
+}
+BOJ="https://www.stat-search.boj.or.jp/api/v1/getMetadata?format=json&lang=en&db="
+DATABASES=[f"{k}{i:02}" for k,n in dict(IR=4,FM=9,PS=2,MD=14,LA=5,BS=2,OB=2,PR=4,PF=2,BP=1).items()
+           for i in range(1,n+1)]+["FF","CO","BIS","DER","OT"]
+
+
+def download(url):
+    return subprocess.run(["curl.exe" if os.name=="nt" else "curl","-q","-fsSL","--compressed",
+        "--proto","=https","--proto-redir","=https","--max-time","80","--max-filesize","160000000",url],
+        check=True,capture_output=True,timeout=90).stdout
+
+
+def flows(org,body):
+    seen=set()
+    for x in sources.xml(body).findall(".//{*}Dataflow"):
+        key=(x.attrib["agencyID"],x.attrib["id"],x.attrib["version"])
+        names={n.get("{http://www.w3.org/XML/1998/namespace}lang",""):n.text for n in x.findall("{*}Name")}
+        if key in seen or not names:
+            raise ValueError("Invalid dataflow")
+        seen.add(key)
+        yield (org,*key,names.get("en") or next(iter(names.values())),FLOW[org])
+    if not seen:
+        raise ValueError("Empty dataflow list")
+
+
+def boj(code,body):
+    obj=json.loads(body)
+    if obj["STATUS"]!=200 or obj["DB"]!=code:
+        raise ValueError("Wrong BOJ database")
+    seen={}
+    for r in obj["RESULTSET"]:
+        k=r["SERIES_CODE"]
+        if not k:
+            continue
+        basis=tuple(r[f] for f in ("UNIT","FREQUENCY","START_OF_THE_TIME_SERIES",
+                                   "END_OF_THE_TIME_SERIES","LAST_UPDATE"))
+        if k in seen:
+            if seen[k]!=basis:
+                raise ValueError("Conflicting BOJ metadata")
+            continue
+        seen[k]=basis
+        yield (code,k,r["NAME_OF_TIME_SERIES"],r["UNIT"],r["FREQUENCY"],r["START_OF_THE_TIME_SERIES"],
+               r["END_OF_THE_TIME_SERIES"],r["LAST_UPDATE"],BOJ+code)
+    if not seen:
+        raise ValueError("No series")
+
+
+def safe(row):
+    return ["'"+v if isinstance(v,str) and v.lstrip().startswith(("=","+","-","@")) else v for v in row]
+
+
+def build(target,get=download,delay=4):
+    target=Path(target)
+    target.parent.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+        folder=Path(tmp)
+        counts={}
+        with (folder/"dataflows.csv").open("w",encoding="utf-8-sig",newline="") as f:
+            w=csv.writer(f)
+            w.writerow(["포털","제공자","통계표 코드","버전","통계표명","출처"])
+            for org,url in FLOW.items():
+                rows=list(flows(org,get(url)))
+                counts[org]=len(rows)
+                w.writerows(map(safe,rows))
+        with (folder/"BOJ-series.csv").open("w",encoding="utf-8-sig",newline="") as f:
+            w=csv.writer(f)
+            w.writerow(["DB","계열 코드","계열명","단위","주기","시작","끝","갱신일","출처"])
+            for code in DATABASES:
+                rows=list(boj(code,get(BOJ+code)))
+                counts["BOJ."+code]=len(rows)
+                w.writerows(map(safe,rows))
+                time.sleep(delay)
+        with zipfile.ZipFile(target,"x",compression=zipfile.ZIP_DEFLATED) as z:
+            for f in folder.iterdir():
+                z.write(f,f.name)
+            z.writestr("counts.json",json.dumps(dict(created=datetime.now(UTC).isoformat(),counts=counts)))
+        return counts
+
+
+if __name__=="__main__":
+    import argparse
+    parser=argparse.ArgumentParser()
+    parser.add_argument("archive",type=Path)
+    build(parser.parse_args().archive)

@@ -47,3 +47,5 @@ HANDOFF.local.md
 !/vault.py
 !/test_vault.py
 !/storage_report.py
+!/provider_catalog.py
+!/test_provider_catalog.py
