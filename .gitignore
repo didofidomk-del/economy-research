@@ -53,6 +53,8 @@ HANDOFF.local.md
 !/test_schedule_guard.py
 !/international.py
 !/combined.py
+!/catalog_db.py
+!/test_catalog_db.py
 !/test_combined.py
 !/test_international.py
 !/.github/workflows/international.yml
