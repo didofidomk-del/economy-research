@@ -1,10 +1,13 @@
 name: SDMX series inventory
 on:
   workflow_dispatch:
-  workflow_run:
-    workflows: ["SDMX initial history"]
-    types: [completed]
-    branches: [main]
+    inputs:
+      extended:
+        type: boolean
+        default: false
+        description: Use per-provider discovery budgets
+  schedule:
+    - cron: '37 0,2,4,6,8,10,12,14,16,18,20 * * *'
 permissions:
   contents: read
 concurrency:
@@ -12,12 +15,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   archive:
-    if: >-
-      github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' ||
-       (github.event.workflow_run.event == 'workflow_run' &&
-        github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.head_repository.full_name == github.repository))
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 50
     steps:
@@ -33,6 +31,7 @@ jobs:
       - name: Resume key discovery
         env:
           TRIGGER: ${{ github.event_name }}
+          EXTENDED: ${{ inputs.extended }}
           CONFIG_B64: ${{ secrets.ECONOMY_CONFIG_B64 }}
         run: |
           set -eu
@@ -42,8 +41,8 @@ jobs:
           test -n "$CONFIG_B64"
           printf '%s' "$CONFIG_B64" | base64 -d > "$RCLONE_CONFIG"
           unset CONFIG_B64
-          if [ "$TRIGGER" = workflow_dispatch ]; then
+          if [ "$TRIGGER" = workflow_dispatch ] && [ "$EXTENDED" != true ]; then
             python flow_inventory.py --limit 6
           else
-            python flow_inventory.py --limit 48
+            python flow_inventory.py --limit 168
           fi

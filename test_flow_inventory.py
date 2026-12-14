@@ -1,8 +1,34 @@
 import unittest
+from unittest.mock import patch
 import flow_inventory as h
 
 
 class Inventory(unittest.TestCase):
+    def test_separate_budgets(self):
+        used=h.Counter(OECD=47,BIS=48)
+        self.assertFalse(h.eligible(used,'OECD',2,168))
+        self.assertTrue(h.eligible(used,'OECD',1,168))
+        self.assertFalse(h.eligible(used,'BIS',1,168))
+        self.assertTrue(h.eligible(used,'IMF',2,168))
+        self.assertFalse(h.eligible(used,'IMF',2,96))
+
+    def test_oecd_restart(self):
+        files={}
+        def remote(action,*args):
+            if action=='lsf':
+                return 'oecd.txt' if files else ''
+            if action=='copyto':
+                files['until']=h.Path(args[0]).read_text()
+            if action=='cat':
+                return files['until']
+        with h.tempfile.TemporaryDirectory() as folder, patch.object(h,'rclone',remote), \
+             patch.object(h.time,'time',return_value=1000) as clock:
+            self.assertTrue(h.reserve_oecd(h.Path(folder)))
+            clock.return_value=6999
+            self.assertFalse(h.reserve_oecd(h.Path(folder)))
+            clock.return_value=7001
+            self.assertTrue(h.reserve_oecd(h.Path(folder)))
+
     job = ('OECD','','A F 1'.split(),'A D 2'.split())
 
     def test_source_validation(self):

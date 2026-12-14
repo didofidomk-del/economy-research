@@ -1,6 +1,7 @@
 """Resumable discovery of SDMX series identifiers, separate from observations."""
 import argparse
 from collections import defaultdict
+from collections import Counter
 import csv
 from datetime import UTC, datetime
 import io
@@ -123,18 +124,51 @@ def pack(job, dims, raw, stamp):
 
 
 def fetch(url, csv_format):
-    time.sleep(10)
+    time.sleep(6)
     args = ['curl.exe' if os.name=='nt' else 'curl','-q','-fsSL','--compressed',
             '--proto','=https','--proto-redir','=https','--max-time','90','--max-filesize','40000000']
     if csv_format:
         args += ['-H','Accept: text/csv']
-    return subprocess.run(args+[url],check=True,timeout=100,capture_output=True).stdout
+    result = subprocess.run(args+['--write-out','%{http_code}',url],timeout=100,capture_output=True)
+    if result.returncode:
+        if result.returncode == 63 or result.stdout[-3:] in (b'400',b'404',b'410',b'413',b'422'):
+            raise ValueError('Needs a separate query')
+        raise subprocess.CalledProcessError(result.returncode,'curl')
+    check(result.stdout[-3:]==b'200')
+    return result.stdout[:-3]
+
+
+CAPS = {'OECD':48,'BIS':48,'IMF':72}
+
+
+def reserve_oecd(folder):
+    # Runs are serialized by the inventory workflow. Protect against late starts
+    # and manual restarts even if the earlier worker was interrupted.
+    remote = REMOTE+'/limits'
+    rclone('mkdir',remote)
+    stamp = 'oecd.txt'
+    target = remote+'/'+stamp
+    if stamp in rclone('lsf',remote,'--files-only').splitlines():
+        if time.time() < int(rclone('cat',target)):
+            return False
+    until = str(int(time.time())+100*60)
+    local = folder/stamp
+    local.write_text(until,encoding='ascii')
+    rclone('copyto',str(local),target,'--ignore-times')
+    check(rclone('cat',target)==until)
+    return True
+
+
+def eligible(used, org, cost, limit):
+    return used[org]+cost <= CAPS[org] and sum(used.values())+cost <= limit
 
 
 def report(path, folder, jobs, done, review):
     local = folder/'verified'
-    if done:
-        rclone('copy',REMOTE+'/keys',str(local),'--transfers','2')
+    names = list(done.values())
+    for offset in range(0,len(names),24):
+        filters = [arg for n in names[offset:offset+24] for arg in ('--include',n)]
+        rclone('copy',REMOTE+'/keys',str(local),'--transfers','4',*filters)
     rows = []
     for pos, job in enumerate(jobs):
         count = None
@@ -155,7 +189,7 @@ def report(path, folder, jobs, done, review):
 
 
 def run(limit, output=None):
-    check(0<=limit<=48)
+    check(0<=limit<=sum(CAPS.values()))
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
         name, = rclone('lsf',REMOTE,'--files-only').splitlines()
@@ -168,22 +202,30 @@ def run(limit, output=None):
         review = {int(n[:-4]) for n in rclone('lsf',REMOTE+'/review','--files-only').splitlines()
                   if re.fullmatch(r'\d+\.txt',n)} - done.keys()
         cache, pending, blocked = {}, {}, set()
-        calls = 0
+        used = Counter()
+        cooldown = False
         end = time.monotonic()+35*60
         for pos, job in enumerate(jobs):
             if pos in done or pos in review or job[0] in blocked:
                 continue
             structure, endpoint = urls(job)
-            if calls+1+(structure not in cache)>limit or time.monotonic()>=end:
+            if time.monotonic()>=end or sum(used.values())>=limit:
                 break
+            org = job[0]
+            if not eligible(used,org,1+(structure not in cache),limit):
+                continue
+            if org=='OECD' and not used[org]:
+                if cooldown or not reserve_oecd(folder):
+                    cooldown = True
+                    continue
             try:
                 if structure not in cache:
-                    calls += 1
+                    used[org] += 1
                     cache[structure] = catalog.dimensions(fetch(structure,False),dict(zip(FIELDS,job[3])))
-                calls += 1
+                used[org] += 1
                 body = fetch(endpoint,True)
                 pending[pos] = pack(job,cache[structure],body,datetime.now(UTC).isoformat())
-            except (ValueError,KeyError,csv.Error,IndexError) as error:
+            except (ValueError,KeyError,csv.Error,IndexError,TypeError) as error:
                 note = folder/(str(pos)+'.txt')
                 note.write_text(type(error).__name__,encoding='utf8')
                 rclone('copyto',str(note),REMOTE+'/review/'+note.name,'--immutable')
@@ -195,7 +237,9 @@ def run(limit, output=None):
         storage.flush(folder,remote,jobs,pending,done)
         if output:
             report(output,folder,jobs,done,review)
-        print('Inventory requests:',calls)
+        if cooldown:
+            print('OECD window reserved, skipping this provider')
+        print('Inventory requests:',dict(used))
         check(not blocked)
 
 
