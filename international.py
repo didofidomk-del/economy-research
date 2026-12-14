@@ -54,10 +54,10 @@ def url(k):
     return provider_catalog.FLOW[org].split('dataflow/')[0] + 'data/' + flow + '/' + key
 
 
-def fetch(k):
+def fetch(k, start=None):
     if k in BANK:
         time.sleep(4)
-        return provider_catalog.download(url(k))
+        return provider_catalog.download(url(k) + ('&startDate=' + start + '01' if start else ''))
     return subprocess.run(['curl.exe' if os.name == 'nt' else 'curl', '-q', '-fsSL',
         '--compressed', '--proto', '=https', '--proto-redir', '=https', '--max-time', '60',
         '--max-filesize', '30000000', '--retry', '1', '-H', 'Accept: text/csv', url(k)],
@@ -171,52 +171,112 @@ def publish(folder, name, data, names):
     check((folder / 'verify').read_bytes() == data)
 
 
+def filenames(k, part):
+    names = [part['file']] if 'file' in part else part['files']
+    check(names and len(names) == len(set(names)) and part['source'] == url(k))
+    for name in names:
+        check(re.fullmatch(k + r'-(?:\d{4}-)?[a-f0-9]{64}\.parquet', name))
+    return names
+
+
+def restore(db, folder, version):
+    check(re.fullmatch(r'\d{20}-[a-f0-9]{64}\.json', version))
+    raw = rclone('cat', REMOTE + '/' + version).encode()
+    check(digest(raw) == version[21:-5])
+    parts = json.loads(raw)
+    check(set(parts) == set(TABLES) | set(BANK))
+    folder.mkdir()
+    args = []
+    for k, part in parts.items():
+        for name in filenames(k, part):
+            args.extend(['--include', name])
+    rclone('copy', REMOTE, str(folder), *args)
+    result = {}
+    for k, part in parts.items():
+        rows = []
+        for name in filenames(k, part):
+            path = folder / name
+            check(digest(path.read_bytes()) == name[-72:-8])
+            rows.extend(db.execute('SELECT * FROM read_parquet(?)', [str(path)]).fetchall())
+        check(len(rows) == len({r[:2] for r in rows}))
+        result[k] = sorted(rows)
+    return parts, result
+
+
+def changes(before, after):
+    previous = {r[:2]: r[2:] for r in before}
+    for row in after:
+        old = previous.pop(row[:2], None)
+        if old is None:
+            kind = 'new'
+        elif old[2] != row[4]:
+            raise ValueError('Unit changed')
+        elif old[1] != row[3]:
+            kind = 'status'
+        elif old[0] != row[2]:
+            kind = 'revision'
+        else:
+            continue
+        yield (kind, *row[:2], old[0] if old else None, row[2],
+               old[1] if old else None, row[3], row[4])
+    check(not previous)
+
+
+def partition(rows):
+    groups = {}
+    for row in rows:
+        year = int(row[1][:4])
+        key = '0000' if year < 2025 else str(year // 5 * 5)
+        groups.setdefault(key, []).append(row)
+    return groups
+
+
+def merge(before, recent, start):
+    if start:
+        check(all(r[1][:4] >= start for r in recent))
+        recent = sorted([r for r in before if r[1][:4] < start] + recent)
+    for _ in changes(before, recent):
+        pass
+    return recent
+
+
 def run(loader=fetch):
     with tempfile.TemporaryDirectory() as tmp, columns.connect() as db:
         folder = Path(tmp)
-        parts = {}
-        files = {}
-        for k in (*TABLES, *BANK):
-            print('Checking', k, flush=True)
-            rows = parse(k, loader(k))
-            data = encode(db, folder, rows)
-            name = k + '-' + digest(data) + '.parquet'
-            files[name] = data
-            parts[k] = dict(file=name, source=url(k), provider='BOJ' if k in BANK else TABLES[k][0],
-                            collected=datetime.now(UTC).isoformat(), released=None)
         rclone('mkdir', REMOTE)
         names = set(rclone('lsf', REMOTE, '--files-only').splitlines())
         versions = sorted(n for n in names if re.fullmatch(r'\d{20}-[a-f0-9]{64}\.json', n))
-        if versions:
-            last = versions[-1]
-            rclone('copyto', REMOTE + '/' + last, str(folder / 'last'))
-            raw = (folder / 'last').read_bytes()
-            check(digest(raw) == last[21:-5])
-            previous = json.loads(raw)
-            for k, part in parts.items():
-                old = previous[k]
-                if old['file'] != part['file']:
-                    check(re.fullmatch(k + r'-[a-f0-9]{64}\.parquet', old['file']))
-                    path = folder / 'old'
-                    rclone('copyto', REMOTE + '/' + old['file'], str(path), '--ignore-times')
-                    check(digest(path.read_bytes()) == old['file'][len(k)+1:-8])
-                    prior = db.execute('SELECT series, period FROM read_parquet(?)', [str(path)]).fetchall()
-                    check(set(prior).issubset({r[:2] for r in parse_cached(db, folder, files[part['file']])}))
+        previous, prior = restore(db, folder / 'baseline', versions[-1]) if versions else ({}, {})
+        now = datetime.now(UTC)
+        week = now.strftime('%G-%V')
+        parts, files = {}, {}
+        for k in (*TABLES, *BANK):
+            print('Checking', k, flush=True)
+            old = previous.get(k, {})
+            start = str(now.year - 1) if k in BANK and old.get('full_week') == week else None
+            rows = merge(prior.get(k, []), parse(k, loader(k, start)), start)
+            blocks = []
+            for period, group in sorted(partition(rows).items()):
+                data = encode(db, folder, group)
+                name = k + '-' + period + '-' + digest(data) + '.parquet'
+                files[name] = data
+                blocks.append(name)
+            part = dict(files=blocks, source=url(k), provider='BOJ' if k in BANK else TABLES[k][0],
+                        collected=datetime.now(UTC).isoformat(), released=None)
+            if k in BANK:
+                part['full_week'] = week
+            parts[k] = part
         for name, data in files.items():
-            publish(folder, name, data, names)
-        if versions and all(previous[k]['file'] == p['file'] for k, p in parts.items()):
+            if name not in names or not (folder / 'baseline' / name).exists():
+                publish(folder, name, data, names)
+        if versions and all(previous[k].get('files') == p['files'] and
+                            previous[k].get('full_week') == p.get('full_week') for k, p in parts.items()):
             print('Verified unchanged archive')
             return
         raw = json.dumps(parts, sort_keys=True).encode()
         name = datetime.now(UTC).strftime('%Y%m%d%H%M%S%f') + '-' + digest(raw) + '.json'
         publish(folder, name, raw, names)
         print('Verified new archive')
-
-
-def parse_cached(db, folder, data):
-    path = folder / 'current.parquet'
-    path.write_bytes(data)
-    return db.execute('SELECT series, period FROM read_parquet(?)', [str(path)]).fetchall()
 
 
 if __name__ == '__main__':

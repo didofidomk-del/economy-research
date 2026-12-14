@@ -15,6 +15,20 @@ def sample():
 
 
 class International(unittest.TestCase):
+    def test_boundaries(self):
+        rows = [('x', str(y), 0, 'observed', '%', None) for y in (2024, 2025, 2029, 2030)]
+        self.assertEqual(list(intl.partition(rows)), ['0000', '2025', '2030'])
+        self.assertEqual(intl.merge(rows, rows[1:], '2025'), rows)
+        with self.assertRaises(ValueError):
+            intl.merge(rows, rows[2:], '2025')
+
+    def test_comparison(self):
+        before = [('x','2000',0,'observed','%',None), ('x','2001',None,'missing','%',None)]
+        after = [('x',str(y),1,'observed','%',None) for y in range(2000,2003)]
+        self.assertEqual([r[0] for r in intl.changes(before,after)], ['revision','status','new'])
+        with self.assertRaises(ValueError):
+            list(intl.changes(before, [('x','2000',0,'observed','yen',None)]))
+
     def test_missing(self):
         self.assertEqual(intl.parse('FM08', json.dumps(sample()))[0][2:4], (None, 'missing'))
 
@@ -40,6 +54,11 @@ class International(unittest.TestCase):
         files = {}
 
         def storage(action, *args):
+            if action == 'cat':
+                return files[args[0].split('/')[-1]].decode()
+            if action == 'copy':
+                for name in args[3::2]:
+                    (Path(args[1]) / name).write_bytes(files[name])
             if action == 'lsf':
                 return '\n'.join(files)
             if action == 'copyto':
@@ -50,17 +69,20 @@ class International(unittest.TestCase):
                     files[dst.split('/')[-1]] = Path(src).read_bytes()
 
         data = sample()
+        year = intl.datetime.now(intl.UTC).year
+        for item in data['RESULTSET']:
+            item['VALUES']['SURVEY_DATES'] = [year*10000+101, year*10000+102]
         with patch.object(intl, 'rclone', storage), patch.object(intl, 'TABLES', {}), \
                 patch.object(intl, 'BANK', {'FM08': intl.BANK['FM08']}):
             def collect():
-                intl.run(lambda k: json.dumps(data))
+                intl.run(lambda k, start: json.dumps(data))
             collect()
             collect()
             self.assertEqual(len(files), 2)
             data['RESULTSET'][0]['VALUES']['VALUES'][1] = 2
             collect()
             self.assertEqual(len(files), 4)
-            data['RESULTSET'][0]['VALUES']['SURVEY_DATES'][0] = 20010103
+            data['RESULTSET'][0]['VALUES']['SURVEY_DATES'][0] = year*10000+103
             with self.assertRaises(ValueError):
                 collect()
             self.assertEqual(len(files), 4)

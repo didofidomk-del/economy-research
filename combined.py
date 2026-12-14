@@ -1,4 +1,5 @@
 """Build an independent local viewer from two verified archives."""
+import csv
 import json
 import os
 from pathlib import Path
@@ -58,6 +59,17 @@ def payload(content):
     return json.loads(raw)
 
 
+def report(path, older, newer, before, after):
+    categories = {'new': '신규', 'status': '상태 변경', 'revision': '수치 수정'}
+    with path.open('w', encoding='utf-8-sig', newline='') as stream:
+        out = csv.writer(stream)
+        out.writerow('이전버전UTC 현재버전UTC 표 계열 항목 구분 기간 이전값 현재값 이전상태 현재상태 단위'.split())
+        for k in sorted(after):
+            for kind, code, period, *values in archive.changes(before[k], after[k]):
+                out.writerow([older[:14], newer[:14], k, code, describe(k, code)[0],
+                              categories[kind], period, *values])
+
+
 def refresh(dest):
     local_lib = Path(__file__).parent / '.private' / 'columnlib'
     if local_lib.is_dir() and str(local_lib) not in sys.path:
@@ -70,25 +82,13 @@ def refresh(dest):
     dataset = payload(base)
     archive.check(len(dataset['data']) == 232 and dataset['version'] == gate['version'])
     names = archive.rclone('lsf', archive.REMOTE, '--files-only').splitlines()
-    latest = max(n for n in names if re.fullmatch(r'\d{20}-[a-f0-9]{64}\.json', n))
-    raw = archive.rclone('cat', archive.REMOTE + '/' + latest).encode()
-    archive.check(archive.digest(raw) == latest[21:-5])
-    parts = json.loads(raw)
-    archive.check(set(parts) == set(archive.TABLES) | set(archive.BANK))
+    versions = sorted(n for n in names if re.fullmatch(r'\d{20}-[a-f0-9]{64}\.json', n))
+    latest = versions[-1]
     target = dest / 'economy-combined.html'
     with tempfile.TemporaryDirectory(dir=dest) as tmp, columns.connect() as db:
         folder = Path(tmp)
-        args = []
-        for k, part in parts.items():
-            name = part['file']
-            archive.check(re.fullmatch(k + r'-[a-f0-9]{64}\.parquet', name) and part['source'] == archive.url(k))
-            args.extend(['--include', name])
-        archive.rclone('copy', archive.REMOTE, str(folder), *args)
-        for k, part in parts.items():
-            name = part['file']
-            path = folder / name
-            archive.check(archive.digest(path.read_bytes()) == name[len(k)+1:-8])
-            rows = db.execute('SELECT * FROM read_parquet(?) ORDER BY series, period', [str(path)]).fetchall()
+        parts, tables = archive.restore(db, folder / 'tables', latest)
+        for k, rows in tables.items():
             dataset['data'].update(observed(k, rows))
         archive.check(len(dataset['data']) == 297)
         dataset['archive'] = latest
@@ -96,6 +96,12 @@ def refresh(dest):
         stage = folder / target.name
         stage.write_bytes(explore.render(dataset))
         archive.check(payload(stage.read_bytes()) == dataset)
+        if len(versions) >= 2:
+            older = versions[-2]
+            _, before = archive.restore(db, folder / 'previous', older)
+            diff = folder / 'international-changes.csv'
+            report(diff, older, latest, before, tables)
+            os.replace(diff, dest / diff.name)
         os.replace(stage, target)
 
 
