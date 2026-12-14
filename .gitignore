@@ -55,6 +55,9 @@ HANDOFF.local.md
 !/combined.py
 !/catalog_db.py
 !/series_keys.py
+!/sdmx_history.py
+!/test_sdmx_history.py
+!/.github/workflows/sdmx-history.yml
 !/boj_pilot.py
 !/boj_queue.py
 !/test_boj_queue.py

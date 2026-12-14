@@ -1,0 +1,268 @@
+"""Initial history for a pinned inventory of SDMX series, isolated from publishing."""
+import argparse
+from collections import defaultdict
+import csv
+from datetime import UTC, datetime
+import io
+import json
+import math
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import time
+import zipfile
+
+import boj_queue as storage
+import columns
+import international as intl
+from international import check, digest, rclone
+
+ROOT = 'economy:sdmx-history'
+HEADER = 'series period amount classification unit scale status reference actual_through derivation'.split()
+
+
+def inventory(path):
+    result = {}
+    with zipfile.ZipFile(path) as z:
+        for k, (org, flow, dims, *_) in intl.TABLES.items():
+            with io.TextIOWrapper(z.open(k+'.csv'), encoding='utf-8-sig') as f:
+                rows = csv.reader(f)
+                next(rows)
+                codes = set()
+                for agency, table, code, order, *_ in rows:
+                    check((agency, table, order) == (org, flow, dims))
+                    check(len(code.split('.')) == len(dims.split()) and code not in codes
+                          and re.fullmatch(r'[\w]+(?:\.[\w]+)+', code))
+                    codes.add(code)
+                check(codes)
+                result[k] = sorted(codes)
+    return result
+
+
+def plan(keys):
+    jobs = []
+    def add(k, selector, codes):
+        check(codes)
+        jobs.append((k, selector, sorted(codes)))
+    for k in ('DSR', 'TC', 'CLI'):
+        add(k, '' if k == 'CLI' else 'all', keys[k])
+    add('EER','M...', [c for c in keys['EER'] if c.startswith('M.')])
+    groups = {}
+    for k, size in [('EER', 5), ('WEO', 12), ('CPI', 2)]:
+        countries = defaultdict(list)
+        for c in keys[k]:
+            if k != 'EER' or c.startswith('D.'):
+                countries[c.split('.')[-1 if k == 'EER' else 0]].append(c)
+        groups[k] = []
+        if k in ('WEO','CPI'):
+            first = ['KOR','USA','JPN'] if k == 'WEO' else ['KOR']
+            add(k, '+'.join(first) + ('..A' if k == 'WEO' else '....'),
+                [c for country in first for c in countries.pop(country)])
+        areas = sorted(countries)
+        for i in range(0,len(areas),size):
+            chunk = areas[i:i+size]
+            selection = '+'.join(chunk)
+            selector = {'EER':'D...'+selection, 'WEO':selection+'..A', 'CPI':selection+'....'}[k]
+            groups[k].append((selector, [c for country in chunk for c in countries[country]]))
+    for i in range(max(map(len, groups.values()))):
+        for k, group in groups.items():
+            if i < len(group):
+                add(k, *group[i])
+    for k, expected in keys.items():
+        check(sorted(c for t, _, codes in jobs if t == k for c in codes) == sorted(expected))
+    return jobs
+
+
+def address(k, selector):
+    return intl.url(k).rsplit('/',1)[0] + '/' + selector
+
+
+def fetch(k, selector):
+    accept = ('application/vnd.sdmx.structurespecificdata+xml;version=2.1'
+              if k in ('WEO','CPI') else 'text/csv')
+    time.sleep(8)
+    return subprocess.run(['curl.exe' if os.name=='nt' else 'curl', '-q','-fsSL','--compressed',
+        '--proto','=https','--proto-redir','=https','--max-time','125','--max-filesize','75000000',
+        '-H','Accept: '+accept,address(k,selector)],check=True,timeout=140,capture_output=True).stdout
+
+
+def records(k, raw):
+    if k == 'CLI':
+        _, flow, dims, *_ = intl.TABLES[k]
+        agency, name, version = flow.split(',')
+        for row in csv.DictReader(io.StringIO(raw.decode('utf-8-sig'))):
+            check(row['DATAFLOW'] == f'{agency}:{name}({version})')
+            yield '.'.join(row[d] for d in dims.split()), row, row['UNIT_MEASURE'], row['UNIT_MULT'], ''
+        return
+    datasets = intl.xml(raw).findall('{*}DataSet')
+    check(len(datasets) == 1)
+    ds = datasets[0]
+    dims = intl.TABLES[k][2].split()
+    units, actual = {}, {}
+    for g in ds.findall('{*}Group'):
+        if k == 'WEO':
+            if g.get('UNIT'):
+                units[g.get('INDICATOR')] = g.get('UNIT')
+            if g.get('LATEST_ACTUAL_ANNUAL_DATA'):
+                actual[g.get('COUNTRY'),g.get('INDICATOR')] = g.get('LATEST_ACTUAL_ANNUAL_DATA')
+        if k == 'EER':
+            units[tuple(g.get(d) for d in dims[1:])] = g.get('UNIT_MEASURE')
+    for series in ds.findall('{*}Series'):
+        code = '.'.join(series.attrib[d] for d in dims)
+        cutoff = ''
+        unit = series.get('UNIT_MEASURE',ds.get('UNIT_MEASURE',''))
+        scale = series.get('UNIT_MULT',ds.get('UNIT_MULT',''))
+        if k in ('CPI','WEO'):
+            check(series.get('SECURITY_CLASSIFICATION', ds.get('SECURITY_CLASSIFICATION')) == 'PUB')
+            check(series.get('ACCESS_SHARING_LEVEL',ds.get('ACCESS_SHARING_LEVEL')) == 'PUBLIC_OPEN')
+            scale = series.get('SCALE','')
+            if k == 'WEO':
+                unit = units.get(series.get('INDICATOR'),'')
+                cutoff = actual.get((series.get('COUNTRY'),series.get('INDICATOR')),'')
+            else:
+                unit = series.get('UNIT','')
+        if k == 'EER':
+            unit = units.get(tuple(series.get(d) for d in dims[1:]),unit)
+        for obs in series.findall('{*}Obs'):
+            if k in ('DSR','EER','TC'):
+                check(obs.get('OBS_CONF') == 'F')
+            yield code, obs.attrib, unit, scale, cutoff
+
+
+def normalize(k, expected, raw):
+    keys = set(expected)
+    seen = set()
+    for code, row, unit, scale, cutoff in records(k,raw):
+        period = row['TIME_PERIOD'].replace('-M','-').replace('-Q','Q')
+        freq = code.split('.')[1 if k == 'CLI' else -1 if k in ('CPI','WEO') else 0]
+        pattern = {'A':r'\d{4}', 'Q':r'\d{4}Q[1-4]', 'M':r'\d{4}-(?:0[1-9]|1[012])',
+                   'D':r'\d{4}-\d{2}-\d{2}'}[freq]
+        check(code in keys and re.fullmatch(pattern,period))
+        if freq == 'D':
+            datetime.fromisoformat(period)
+        seen.add(code)
+        value = row.get('OBS_VALUE')
+        status = row.get('OBS_STATUS', row.get('STATUS',''))
+        kind = 'reported'
+        if status == 'M' and value == 'NaN':
+            value = None
+        if value in ('',None):
+            kind = 'missing'
+        else:
+            check(math.isfinite(float(value)))
+            if k == 'WEO':
+                if re.fullmatch(r'\d{4}',cutoff):
+                    kind = 'observed' if period <= cutoff else 'estimate_or_forecast'
+                else:
+                    kind = 'unknown'
+        yield (code,period,value,kind,unit,scale,status,row.get('REFERENCE_PERIOD',row.get('BASE_PER','')),
+               cutoff,row.get('DERIVATION_TYPE',''))
+    check(seen == keys)
+
+
+def pack(db, folder, job, raw, stamp):
+    k, selector, codes = job
+    src, out = folder/'history.csv', folder/'history.parquet'
+    with src.open('w',encoding='utf8',newline='') as f:
+        w = csv.writer(f)
+        w.writerow(HEADER)
+        w.writerows(normalize(k, codes, raw))
+    db.execute("""CREATE OR REPLACE TEMP TABLE observations AS
+                  SELECT *, amount::DOUBLE AS numeric_value FROM read_csv(?,header=true,all_varchar=true)""",[str(src)])
+    count, unique, missing = db.execute("""SELECT count(*), count(distinct (series,period)),
+                         count(*)-count(amount) FROM observations""").fetchone()
+    check(count == unique and count > 0)
+    db.execute("""COPY (SELECT * FROM observations ORDER BY series,period)
+                  TO ? (FORMAT PARQUET, COMPRESSION ZSTD)""",[str(out)])
+    check(db.execute("""SELECT count(*) FROM (SELECT * FROM observations
+                     EXCEPT ALL SELECT * FROM read_parquet(?))""",[str(out)]).fetchone()[0] == 0)
+    data = out.read_bytes()
+    meta = dict(table=k, flow=intl.TABLES[k][1], codes=codes, source=address(k,selector),
+                rows=count, missing=missing, collected=stamp, released=None, sha256=digest(data))
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer,'w') as z:
+        z.writestr('rows.parquet',data)
+        z.writestr('meta.json',json.dumps(meta))
+    return buffer.getvalue()
+
+
+def verify(path, name, job):
+    check(digest(path.read_bytes()) == name[-68:-4])
+    with zipfile.ZipFile(path) as z:
+        meta = json.loads(z.read('meta.json'))
+        check(meta['table'] == job[0] and meta['source'] == address(*job[:2]) and meta['codes'] == job[2])
+        check(meta['sha256'] == digest(z.read('rows.parquet')))
+    return meta
+
+
+def run(limit, output=None):
+    check(0 <= limit <= 12)
+    remote = ROOT + '/chunks'
+    with tempfile.TemporaryDirectory() as tmp, columns.connect() as db:
+        folder = Path(tmp)
+        files = rclone('lsf',ROOT,'--files-only').splitlines()
+        check(len(files) == 1 and re.fullmatch('[a-f0-9]{64}\\.zip',files[0]))
+        path = folder/'inventory.zip'
+        rclone('copyto',ROOT+'/'+files[0],str(path))
+        check(digest(path.read_bytes()) == files[0][:-4])
+        jobs = plan(inventory(path))
+        entries = json.loads(rclone('lsjson', remote, '--files-only','--hash'))
+        done = storage.index(entries,jobs)
+        if done:
+            pos = max(done)
+            saved = folder/'latest.zip'
+            rclone('copyto',remote+'/'+done[pos],str(saved))
+            verify(saved,done[pos],jobs[pos])
+        pending = {}
+        skipped = set()
+        calls = 0
+        for pos, job in enumerate(jobs):
+            if calls >= limit:
+                break
+            provider = intl.TABLES[job[0]][0]
+            if pos in done or provider in skipped:
+                continue
+            calls += 1
+            try:
+                raw = fetch(*job[:2])
+                pending[pos] = pack(db, folder, job, raw, datetime.now(UTC).isoformat())
+            except Exception as error:
+                skipped.add(provider)
+                print('Provider paused',job[0],type(error).__name__,flush=True)
+            if len(pending) >= 3:
+                storage.flush(folder,remote,jobs,pending,done)
+        storage.flush(folder,remote,jobs,pending,done)
+        if output:
+            local = folder/'verified'
+            rclone('copy',remote,str(local),'--transfers','2')
+            summary = defaultdict(lambda:[0]*6)
+            for pos, job in enumerate(jobs):
+                row = summary[job[0]]
+                row[0] += len(job[2])
+                row[1] += 1
+                if pos in done:
+                    meta = verify(local/done[pos],done[pos],job)
+                    row[2] += len(job[2])
+                    row[3] += 1
+                    row[4] += meta['rows']
+                    row[5] += meta['missing']
+            with output.open('x',encoding='utf-8-sig',newline='') as f:
+                w = csv.writer(f)
+                w.writerow('기관 표 대상계열 대상작업 저장계열 완료작업 전체행 결측행'.split())
+                for k, row in summary.items():
+                    w.writerow([intl.TABLES[k][0],k,*row])
+        check(not skipped)
+        print('History verified. Requests:',calls,'complete' if len(done)==len(jobs) else 'pending')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--limit',type=int,default=0)
+    parser.add_argument('--output',type=Path)
+    args = parser.parse_args()
+    try:
+        run(args.limit,args.output)
+    except Exception as error:
+        raise SystemExit('SDMX history stopped: ' + type(error).__name__) from None

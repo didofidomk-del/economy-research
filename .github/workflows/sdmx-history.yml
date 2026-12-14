@@ -1,0 +1,49 @@
+name: SDMX initial history
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: ["International series archive"]
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: sdmx-history
+  cancel-in-progress: false
+jobs:
+  archive:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.event == 'schedule' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - run: "python -m pip install --only-binary=:all: --no-deps duckdb==2.0.1"
+      - run: python -m unittest test_international test_boj_queue test_sdmx_history
+      - run: sudo apt-get update -qq && sudo apt-get install -y rclone
+      - name: Resume initial history
+        env:
+          TRIGGER: ${{ github.event_name }}
+          CONFIG_B64: ${{ secrets.ECONOMY_CONFIG_B64 }}
+        run: |
+          set -eu
+          umask 077
+          export RCLONE_CONFIG="$(mktemp)"
+          trap 'rm -f "$RCLONE_CONFIG"' EXIT
+          test -n "$CONFIG_B64"
+          printf '%s' "$CONFIG_B64" | base64 -d > "$RCLONE_CONFIG"
+          unset CONFIG_B64
+          if [ "$TRIGGER" = workflow_dispatch ]; then
+            python sdmx_history.py --limit 3
+          else
+            python sdmx_history.py --limit 12
+          fi
