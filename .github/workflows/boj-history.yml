@@ -1,6 +1,11 @@
 name: BOJ initial history
 on:
   workflow_dispatch:
+    inputs:
+      extended:
+        type: boolean
+        default: false
+        description: Run a full initial history window
   workflow_run:
     workflows: ["International series archive"]
     types: [completed]
@@ -19,7 +24,7 @@ jobs:
         github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
         with:
@@ -33,6 +38,7 @@ jobs:
       - name: Resume initial history
         env:
           TRIGGER: ${{ github.event_name }}
+          EXTENDED: ${{ inputs.extended }}
           CONFIG_B64: ${{ secrets.ECONOMY_CONFIG_B64 }}
         run: |
           set -eu
@@ -42,8 +48,8 @@ jobs:
           test -n "$CONFIG_B64"
           printf '%s' "$CONFIG_B64" | base64 -d > "$RCLONE_CONFIG"
           unset CONFIG_B64
-          if [ "$TRIGGER" = workflow_dispatch ]; then
+          if [ "$TRIGGER" = workflow_dispatch ] && [ "$EXTENDED" != true ]; then
             python boj_queue.py --limit 4
           else
-            python boj_queue.py --limit 96
+            python boj_queue.py --limit 640
           fi

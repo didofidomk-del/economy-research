@@ -1,6 +1,7 @@
 """Serial BOJ initial-history collection, separate from the editorial archive."""
 import argparse
-from collections import defaultdict
+from collections import defaultdict, deque
+from concurrent.futures import ThreadPoolExecutor
 import csv
 import hashlib
 import json
@@ -193,8 +194,8 @@ def report(output, jobs, done):
 
 
 def run(limit, output=None):
-    check(0 <= limit <= 96)
-    deadline = time.monotonic() + 38*60
+    check(0 <= limit <= 640)
+    deadline = time.monotonic() + 220*60
     with tempfile.TemporaryDirectory() as tmp, columns.connect() as db:
         folder = Path(tmp)
         if limit:
@@ -215,25 +216,52 @@ def run(limit, output=None):
             verify(folder, remote, done[last], jobs[last])
         budget = HistoryBudget(limit, deadline)
         batches = requests(jobs, done, spans)
-        pending = {}
-        for batch in batches:
-            if not budget.remaining:
-                break
-            try:
-                pending.update(fetch_batch(db, folder, jobs, batch, budget))
-            except CallLimit:
-                break
-            except Exception:
-                flush(folder, remote, jobs, pending, done)
-                raise
-            if len(pending) >= 6:
-                flush(folder, remote, jobs, pending, done)
-        flush(folder, remote, jobs, pending, done)
+        failures = drain(batches, budget,
+                         lambda b: fetch_batch(db, folder, jobs, b, budget),
+                         lambda p: flush(folder, remote, jobs, p, done))
         if output:
             report(output, jobs, done)
             print('Remaining batches:', len(requests(jobs, done, spans)))
         print('Queue verified. API requests:', limit-budget.remaining,
               'complete' if len(done) == len(jobs) else 'pending')
+        check(not failures)
+
+
+def drain(batches, budget, collect, upload):
+    # Only Drive I/O runs concurrently. BOJ requests always use one serial caller.
+    queue = deque(batches)
+    pending, failures = {}, []
+    transfer = None
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        try:
+            while queue and budget.remaining:
+                if transfer and transfer.done():
+                    transfer.result()
+                    transfer = None
+                batch = queue.popleft()
+                try:
+                    pending.update(collect(batch))
+                except CallLimit:
+                    break
+                except (ValueError, KeyError):
+                    if len(batch)>1:
+                        queue.extendleft([ [i] for i in reversed(batch) ])
+                    else:
+                        failures.append(batch[0])
+                    if len(failures)>=3:
+                        break
+                    continue
+                if len(pending)>=8:
+                    if transfer:
+                        transfer.result()
+                    transfer = worker.submit(upload, pending)
+                    pending = {}
+        finally:
+            if transfer:
+                transfer.result()
+            if pending:
+                upload(pending)
+    return failures
 
 
 if __name__ == '__main__':

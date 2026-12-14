@@ -5,6 +5,29 @@ import boj_queue as q
 
 
 class Queue(unittest.TestCase):
+    def test_serial_requests_and_separate_writes(self):
+        history = []
+        def collect(batch):
+            if 9 in batch:
+                raise ValueError()
+            return {n:str(n) for n in batch}
+        def upload(pending):
+            history.extend(pending)
+            pending.clear()
+        failures = q.drain([[n,n+1] for n in range(0,20,2)],q.BankBudget(30),collect,upload)
+        self.assertEqual(failures,[9])
+        self.assertEqual(history,[i for i in range(20) if i!=9])
+
+    def test_transport_failure_preserves_completed(self):
+        saved = {}
+        def collect(batch):
+            if batch==[1]:
+                raise TimeoutError()
+            return {0:'done'}
+        with self.assertRaises(TimeoutError):
+            q.drain([[0],[1],[2]],q.BankBudget(3),collect,saved.update)
+        self.assertEqual(saved,{0:'done'})
+
     def test_merge_and_resume(self):
         spans = {}
         rows = [('X', str(n).zfill(20), 'u', 'ANNUAL','2000','2020') for n in range(500)]
