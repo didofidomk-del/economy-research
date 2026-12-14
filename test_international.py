@@ -15,6 +15,21 @@ def sample():
 
 
 class International(unittest.TestCase):
+    def test_vintage_change(self):
+        before = [('s','2001',1,'estimate_or_forecast','%','2000')]
+        after = [('s','2001',1,'observed','%','2001')]
+        with patch.object(intl, 'parse', side_effect=[after, after]):
+            calls = []
+            result = intl.update('WEO', before, lambda k, start: calls.append(start), '2001')
+            self.assertEqual(result, after)
+            self.assertEqual(calls, ['2001', None])
+
+    def test_window_missing_period(self):
+        before = [('s','2001',1,'observed','%',None)]
+        with patch.object(intl, 'parse', return_value=[]):
+            with self.assertRaises(ValueError):
+                intl.update('CLI', before, lambda k, start: None, '2001')
+
     def test_boundaries(self):
         rows = [('x', str(y), 0, 'observed', '%', None) for y in (2024, 2025, 2029, 2030)]
         self.assertEqual(list(intl.partition(rows)), ['0000', '2025', '2030'])

@@ -60,7 +60,8 @@ def fetch(k, start=None):
         return provider_catalog.download(url(k) + ('&startDate=' + start + '01' if start else ''))
     return subprocess.run(['curl.exe' if os.name == 'nt' else 'curl', '-q', '-fsSL',
         '--compressed', '--proto', '=https', '--proto-redir', '=https', '--max-time', '60',
-        '--max-filesize', '30000000', '--retry', '1', '-H', 'Accept: text/csv', url(k)],
+        '--max-filesize', '30000000', '--retry', '1', '-H', 'Accept: text/csv',
+        url(k) + ('?startPeriod=' + start if start else '')],
         check=True, capture_output=True, timeout=130).stdout
 
 
@@ -240,6 +241,19 @@ def merge(before, recent, start):
     return recent
 
 
+def update(k, before, loader, start):
+    if start:
+        try:
+            recent = parse(k, loader(k, start))
+            if k == 'WEO':
+                # A new vintage can move the actual/estimate boundary before the window.
+                check({(r[0], r[5]) for r in before} == {(r[0], r[5]) for r in recent})
+            return merge(before, recent, start)
+        except (ValueError, KeyError, csv.Error):
+            print('Rechecking complete history', k, flush=True)
+    return merge(before, parse(k, loader(k, None)), None)
+
+
 def run(loader=fetch):
     with tempfile.TemporaryDirectory() as tmp, columns.connect() as db:
         folder = Path(tmp)
@@ -253,8 +267,8 @@ def run(loader=fetch):
         for k in (*TABLES, *BANK):
             print('Checking', k, flush=True)
             old = previous.get(k, {})
-            start = str(now.year - 1) if k in BANK and old.get('full_week') == week else None
-            rows = merge(prior.get(k, []), parse(k, loader(k, start)), start)
+            start = str(now.year - 1) if old.get('full_week') == week else None
+            rows = update(k, prior.get(k, []), loader, start)
             blocks = []
             for period, group in sorted(partition(rows).items()):
                 data = encode(db, folder, group)
@@ -263,8 +277,7 @@ def run(loader=fetch):
                 blocks.append(name)
             part = dict(files=blocks, source=url(k), provider='BOJ' if k in BANK else TABLES[k][0],
                         collected=datetime.now(UTC).isoformat(), released=None)
-            if k in BANK:
-                part['full_week'] = week
+            part['full_week'] = week
             parts[k] = part
         for name, data in files.items():
             if name not in names or not (folder / 'baseline' / name).exists():
