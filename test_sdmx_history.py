@@ -3,6 +3,16 @@ import sdmx_history as h
 
 
 class History(unittest.TestCase):
+    def test_coalescing(self):
+        jobs = [('CPI',a+'....',[a+'.code']) for a in ['AAA','BBB','CCC']]
+        jobs += [('EER','M...',['a']),('EER','D...XX',['b']),('EER','D...YY',['c'])]
+        groups = h.batches(jobs,{1})
+        self.assertEqual(groups,[[0,2],[3],[4,5]])
+        self.assertEqual(h.selection(jobs,groups[0]),('CPI','AAA+CCC....'))
+        self.assertEqual(h.selection(jobs,groups[2]),('EER','D...XX+YY'))
+        with self.assertRaises(ValueError):
+            h.selection(jobs,[3,4])
+
     def test_daily_eer_missing(self):
         raw = b'<r><DataSet><Series FREQ="D" EER_TYPE="N" EER_BASKET="B" REF_AREA="X"><Obs TIME_PERIOD="2020-01-01" OBS_VALUE="NaN" OBS_STATUS="H" OBS_CONF="F"/></Series></DataSet></r>'
         row, = h.normalize('EER',['D.N.B.X'],raw)

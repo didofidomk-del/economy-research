@@ -1,5 +1,6 @@
 """Initial history for a pinned inventory of SDMX series, isolated from publishing."""
 import argparse
+from contextlib import ExitStack
 from collections import defaultdict
 import csv
 from datetime import UTC, datetime
@@ -13,6 +14,7 @@ import subprocess
 import tempfile
 import time
 import zipfile
+import xml.etree.ElementTree as ET
 
 import boj_queue as storage
 import columns
@@ -82,9 +84,9 @@ def address(k, selector):
 def fetch(k, selector):
     accept = ('application/vnd.sdmx.structurespecificdata+xml;version=2.1'
               if k in ('WEO','CPI') else 'text/csv')
-    time.sleep(8)
+    time.sleep(5)
     return subprocess.run(['curl.exe' if os.name=='nt' else 'curl', '-q','-fsSL','--compressed',
-        '--proto','=https','--proto-redir','=https','--max-time','125','--max-filesize','75000000',
+        '--proto','=https','--proto-redir','=https','--max-time','125','--max-filesize','120000000',
         '-H','Accept: '+accept,address(k,selector)],check=True,timeout=140,capture_output=True).stdout
 
 
@@ -169,6 +171,12 @@ def pack(db, folder, job, raw, stamp):
         w = csv.writer(f)
         w.writerow(HEADER)
         w.writerows(normalize(k, codes, raw))
+    return encode_part(db, folder, job, src, stamp, address(k, selector))
+
+
+def encode_part(db, folder, job, src, stamp, request_url):
+    k, selector, codes = job
+    out = folder/'history.parquet'
     db.execute("""CREATE OR REPLACE TEMP TABLE observations AS
                   SELECT *, amount::DOUBLE AS numeric_value FROM read_csv(?,header=true,all_varchar=true)""",[str(src)])
     count, unique, missing = db.execute("""SELECT count(*), count(distinct (series,period)),
@@ -180,7 +188,8 @@ def pack(db, folder, job, raw, stamp):
                      EXCEPT ALL SELECT * FROM read_parquet(?))""",[str(out)]).fetchone()[0] == 0)
     data = out.read_bytes()
     meta = dict(table=k, flow=intl.TABLES[k][1], codes=codes, source=address(k,selector),
-                rows=count, missing=missing, collected=stamp, released=None, sha256=digest(data))
+                request_url=request_url, rows=count, missing=missing, collected=stamp,
+                released=None, sha256=digest(data))
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer,'w') as z:
         z.writestr('rows.parquet',data)
@@ -197,8 +206,68 @@ def verify(path, name, job):
     return meta
 
 
+def batches(jobs, done):
+    by_table = defaultdict(list)
+    for pos, (k, selector, codes) in enumerate(jobs):
+        if pos in done:
+            continue
+        key = k if k != 'EER' else selector[0]
+        by_table[key].append(pos)
+    groups = []
+    for key, positions in by_table.items():
+        cap = {'CPI':1200, 'WEO':2400, 'D':24}.get(key, 1)
+        batch = []
+        count = 0
+        for pos in positions:
+            size = len(jobs[pos][2])
+            if batch and count + size > cap:
+                groups.append(batch)
+                batch, count = [], 0
+            batch.append(pos)
+            count += size
+        if batch:
+            groups.append(batch)
+    return sorted(groups)
+
+
+def selection(jobs, batch):
+    k, selector, _ = jobs[batch[0]]
+    if len(batch)==1:
+        return k, selector
+    axis = {'CPI':0,'WEO':0,'EER':3}[k]
+    parts = selector.split('.')
+    values = []
+    for pos in batch:
+        table, key, _ = jobs[pos]
+        fields = key.split('.')
+        check(table == k and len(fields)==len(parts) and
+              all(x == y for i,(x,y) in enumerate(zip(fields,parts)) if i != axis))
+        values.extend(fields[axis].split('+'))
+    check(len(set(values)) == len(values) and all(values))
+    parts[axis] = '+'.join(values)
+    return k, '.'.join(parts)
+
+
+def split_response(db, folder, jobs, batch, raw, stamp):
+    k, selector = selection(jobs, batch)
+    owners = {code:pos for pos in batch for code in jobs[pos][2]}
+    check(len(owners) == sum(len(jobs[pos][2]) for pos in batch))
+    with tempfile.TemporaryDirectory(dir=folder) as tmp:
+        paths = {pos:Path(tmp)/f'{pos}.csv' for pos in batch}
+        with ExitStack() as stack:
+            writers = {pos:csv.writer(stack.enter_context(path.open('w',encoding='utf8',newline='')))
+                       for pos,path in paths.items()}
+            for writer in writers.values():
+                writer.writerow(HEADER)
+            for row in normalize(k, owners, raw):
+                writers[owners[row[0]]].writerow(row)
+        return {pos:encode_part(db,folder,jobs[pos],path,stamp,address(k,selector))
+                for pos,path in paths.items()}
+
+
 def run(limit, output=None):
-    check(0 <= limit <= 12)
+    check(0 <= limit <= 160)
+    deadline = time.monotonic() + 80*60
     remote = ROOT + '/chunks'
     with tempfile.TemporaryDirectory() as tmp, columns.connect() as db:
         folder = Path(tmp)
@@ -218,22 +287,37 @@ def run(limit, output=None):
         pending = {}
         skipped = set()
         calls = 0
-        for pos, job in enumerate(jobs):
-            if calls >= limit:
-                break
-            provider = intl.TABLES[job[0]][0]
-            if pos in done or provider in skipped:
+        queue = batches(jobs, done)
+        incomplete = False
+        while queue and calls < limit and time.monotonic() < deadline:
+            batch = queue.pop(0)
+            k, selector = selection(jobs, batch)
+            provider = intl.TABLES[k][0]
+            if provider in skipped:
                 continue
             calls += 1
             try:
-                raw = fetch(*job[:2])
-                pending[pos] = pack(db, folder, job, raw, datetime.now(UTC).isoformat())
-            except Exception as error:
-                skipped.add(provider)
-                print('Provider paused',job[0],type(error).__name__,flush=True)
-            if len(pending) >= 3:
+                raw = fetch(k, selector)
+                pending.update(split_response(db,folder,jobs,batch,raw,datetime.now(UTC).isoformat()))
+                del raw
+            except (ValueError, KeyError, ET.ParseError, subprocess.CalledProcessError,
+                    subprocess.TimeoutExpired) as error:
+                network = isinstance(error,(subprocess.CalledProcessError,subprocess.TimeoutExpired))
+                if network and getattr(error,'returncode',None) != 63:
+                    skipped.add(provider)
+                    print('Provider paused',k,type(error).__name__,flush=True)
+                elif len(batch)>1:
+                    mid = len(batch)//2
+                    queue[:0] = [batch[:mid],batch[mid:]]
+                    print('Splitting batch',k,flush=True)
+                else:
+                    incomplete = True
+                    print('Validation pending',k,batch[0],type(error).__name__,flush=True)
+            if len(pending) >= 10:
                 storage.flush(folder,remote,jobs,pending,done)
+                print('Checkpoint verified',len(done),'of',len(jobs),flush=True)
         storage.flush(folder,remote,jobs,pending,done)
+        check(not incomplete and (not limit or len(done)==len(jobs) or calls==limit))
         if output:
             local = folder/'verified'
             rclone('copy',remote,str(local),'--transfers','2')

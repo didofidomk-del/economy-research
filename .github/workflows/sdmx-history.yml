@@ -19,7 +19,7 @@ jobs:
         github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 95
     steps:
       - uses: actions/checkout@v4
         with:
@@ -32,7 +32,6 @@ jobs:
       - run: sudo apt-get update -qq && sudo apt-get install -y rclone
       - name: Resume initial history
         env:
-          TRIGGER: ${{ github.event_name }}
           CONFIG_B64: ${{ secrets.ECONOMY_CONFIG_B64 }}
         run: |
           set -eu
@@ -42,8 +41,4 @@ jobs:
           test -n "$CONFIG_B64"
           printf '%s' "$CONFIG_B64" | base64 -d > "$RCLONE_CONFIG"
           unset CONFIG_B64
-          if [ "$TRIGGER" = workflow_dispatch ]; then
-            python sdmx_history.py --limit 3
-          else
-            python sdmx_history.py --limit 12
-          fi
+          python sdmx_history.py --limit 160
