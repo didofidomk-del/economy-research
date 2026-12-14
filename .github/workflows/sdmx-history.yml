@@ -42,3 +42,4 @@ jobs:
           printf '%s' "$CONFIG_B64" | base64 -d > "$RCLONE_CONFIG"
           unset CONFIG_B64
           python sdmx_history.py --limit 160
+          python sdmx_history.py --extra --limit 80

@@ -4,6 +4,28 @@ import sdmx_history as h
 
 
 class History(unittest.TestCase):
+    def test_extra_partition(self):
+        keys = {'POLICY':['D.US','M.US'],'GAP':['Q.US.P.A.A'],'FINMARK':['x'],'MONAGG':['y']}
+        for k in ('ER','PPI'):
+            keys[k] = [area+'.X.Y.M' for area in ('KOR','JPN','USA','DEU','FRA','BEL','CAN','AUS')]
+        jobs=h.extra_plan(keys)
+        for k, codes in keys.items():
+            self.assertEqual(sorted(c for table,_,part in jobs if table==k for c in part),sorted(codes))
+        self.assertEqual([j[1] for j in jobs if j[0]=='POLICY'],['M.','D.US'])
+        for batch in h.batches(jobs,{0,1,2,3}):
+            table,selector=h.selection(jobs,batch)
+            if table in ('PPI','ER'):
+                self.assertTrue(selector.endswith('...'))
+                self.assertNotIn('KOR',selector)
+
+    def test_rates_preserve_direction(self):
+        raw=b'<r><DataSet SECURITY_CLASSIFICATION="PUB" ACCESS_SHARING_LEVEL="PUBLIC_OPEN"><Series COUNTRY="AAA" INDICATOR="USD_XDC" TYPE_OF_TRANSFORMATION="PA_RT" FREQUENCY="M" SCALE="0" REFERENCE_PERIOD="X"><Obs TIME_PERIOD="2000-M09" OBS_VALUE="0"/></Series></DataSet></r>'
+        key='AAA.USD_XDC.PA_RT.M'
+        row,=h.normalize('ER',[key],raw)
+        self.assertEqual((row[0],row[1],row[2],row[7]),(key,'2000-09','0','X'))
+        with self.assertRaises(ValueError):
+            list(h.normalize('ER',['AAA.XDC_USD.PA_RT.M'],raw))
+
     def test_explicit_empty_is_not_an_omitted_series(self):
         raw = b'<r><DataSet SECURITY_CLASSIFICATION="PUB" ACCESS_SHARING_LEVEL="PUBLIC_OPEN"><Series COUNTRY="A" INDICATOR="X" FREQUENCY="A"/></DataSet></r>'
         empty = set()

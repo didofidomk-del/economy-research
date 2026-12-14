@@ -22,13 +22,23 @@ import international as intl
 from international import check, digest, rclone
 
 ROOT = 'economy:sdmx-history'
+EXTRA_ROOT = 'economy:sdmx-extension'
+EXTRA = {
+    'POLICY': ('BIS','BIS,WS_CBPOL,1.0','FREQ REF_AREA'),
+    'GAP': ('BIS','BIS,WS_CREDIT_GAP,1.0','FREQ BORROWERS_CTY TC_BORROWERS TC_LENDERS CG_DTYPE'),
+    'ER': ('IMF','IMF.STA,ER,4.0.1','COUNTRY INDICATOR TYPE_OF_TRANSFORMATION FREQUENCY'),
+    'PPI': ('IMF','IMF.STA,PPI,3.0.0','COUNTRY INDICATOR TYPE_OF_TRANSFORMATION FREQUENCY'),
+    'FINMARK': ('OECD','OECD.SDD.STES,DSD_STES@DF_FINMARK,4.0',intl.TABLES['CLI'][2]),
+    'MONAGG': ('OECD','OECD.SDD.STES,DSD_STES@DF_MONAGG,4.0',intl.TABLES['CLI'][2]),
+}
+TABLES = intl.TABLES | EXTRA
 HEADER = 'series period amount classification unit scale status reference actual_through derivation'.split()
 
 
-def inventory(path):
+def inventory(path, tables=intl.TABLES):
     result = {}
     with zipfile.ZipFile(path) as z:
-        for k, (org, flow, dims, *_) in intl.TABLES.items():
+        for k, (org, flow, dims, *_) in tables.items():
             with io.TextIOWrapper(z.open(k+'.csv'), encoding='utf-8-sig') as f:
                 rows = csv.reader(f)
                 next(rows)
@@ -77,13 +87,46 @@ def plan(keys):
     return jobs
 
 
+def extra_plan(keys):
+    jobs = []
+    def add(k, selector, values):
+        check(values)
+        jobs.append((k,selector,sorted(values)))
+    add('POLICY','M.',[c for c in keys['POLICY'] if c.startswith('M.')])
+    add('GAP','all',keys['GAP'])
+    for k in ('ER','PPI'):
+        add(k,'KOR+JPN+USA...',[c for c in keys[k] if c.split('.')[0] in ('KOR','JPN','USA')])
+    for k in ('FINMARK','MONAGG'):
+        add(k,'',keys[k])
+    daily = sorted(c for c in keys['POLICY'] if c.startswith('D.'))
+    for i in range(0,len(daily),8):
+        part = daily[i:i+8]
+        add('POLICY','D.'+'+'.join(c.split('.')[1] for c in part),part)
+    for k in ('PPI','ER'):
+        parts = defaultdict(list)
+        for code in keys[k]:
+            country = code.split('.')[0]
+            if country not in ('KOR','JPN','USA'):
+                parts[country].append(code)
+        areas = sorted(parts)
+        for i in range(0,len(areas),4):
+            chunk = areas[i:i+4]
+            add(k,'+'.join(chunk)+'...',[code for a in chunk for code in parts[a]])
+    for k, expected in keys.items():
+        check(sorted(c for t,_,codes in jobs if t==k for c in codes)==sorted(expected))
+    return jobs
+
+
 def address(k, selector):
+    if k in EXTRA:
+        org, flow, _ = EXTRA[k]
+        return intl.provider_catalog.FLOW[org].split('dataflow/')[0]+'data/'+flow+'/'+selector
     return intl.url(k).rsplit('/',1)[0] + '/' + selector
 
 
 def fetch(k, selector):
     accept = ('application/vnd.sdmx.structurespecificdata+xml;version=2.1'
-              if k in ('WEO','CPI') else 'text/csv')
+              if TABLES[k][0]=='IMF' else 'text/csv')
     time.sleep(5)
     return subprocess.run(['curl.exe' if os.name=='nt' else 'curl', '-q','-fsSL','--compressed',
         '--proto','=https','--proto-redir','=https','--max-time','125','--max-filesize','120000000',
@@ -91,8 +134,8 @@ def fetch(k, selector):
 
 
 def records(k, raw, empty=None):
-    if k == 'CLI':
-        _, flow, dims, *_ = intl.TABLES[k]
+    if TABLES[k][0] == 'OECD':
+        _, flow, dims, *_ = TABLES[k]
         agency, name, version = flow.split(',')
         for row in csv.DictReader(io.StringIO(raw.decode('utf-8-sig'))):
             check(row['DATAFLOW'] == f'{agency}:{name}({version})')
@@ -101,7 +144,7 @@ def records(k, raw, empty=None):
     datasets = intl.xml(raw).findall('{*}DataSet')
     check(len(datasets) == 1)
     ds = datasets[0]
-    dims = intl.TABLES[k][2].split()
+    dims = TABLES[k][2].split()
     units, actual = {}, {}
     for g in ds.findall('{*}Group'):
         if k == 'WEO':
@@ -116,7 +159,7 @@ def records(k, raw, empty=None):
         cutoff = ''
         unit = series.get('UNIT_MEASURE',ds.get('UNIT_MEASURE',''))
         scale = series.get('UNIT_MULT',ds.get('UNIT_MULT',''))
-        if k in ('CPI','WEO'):
+        if TABLES[k][0]=='IMF':
             check(series.get('SECURITY_CLASSIFICATION', ds.get('SECURITY_CLASSIFICATION')) == 'PUB')
             check(series.get('ACCESS_SHARING_LEVEL',ds.get('ACCESS_SHARING_LEVEL')) == 'PUBLIC_OPEN')
             scale = series.get('SCALE','')
@@ -132,9 +175,12 @@ def records(k, raw, empty=None):
             check(code not in empty and len(series) == 0)
             empty.add(code)
         for obs in observations:
-            if k in ('DSR','EER','TC'):
+            if TABLES[k][0]=='BIS':
                 check(obs.get('OBS_CONF') == 'F')
-            yield code, obs.attrib, unit, scale, cutoff
+            record = obs.attrib
+            if 'REFERENCE_PERIOD' not in record and 'REFERENCE_PERIOD' in series.attrib:
+                record = dict(record,REFERENCE_PERIOD=series.get('REFERENCE_PERIOD'))
+            yield code, record, unit, scale, cutoff
 
 
 def normalize(k, expected, raw, empty=None):
@@ -142,7 +188,7 @@ def normalize(k, expected, raw, empty=None):
     seen = set()
     for code, row, unit, scale, cutoff in records(k,raw,empty):
         period = row['TIME_PERIOD'].replace('-M','-').replace('-Q','Q')
-        freq = code.split('.')[1 if k == 'CLI' else -1 if k in ('CPI','WEO') else 0]
+        freq = code.split('.')[{'OECD':1,'IMF':-1,'BIS':0}[TABLES[k][0]]]
         pattern = {'A':r'\d{4}', 'Q':r'\d{4}Q[1-4]', 'M':r'\d{4}-(?:0[1-9]|1[012])',
                    'D':r'\d{4}-\d{2}-\d{2}'}[freq]
         check(code in keys and re.fullmatch(pattern,period))
@@ -152,7 +198,7 @@ def normalize(k, expected, raw, empty=None):
         value = row.get('OBS_VALUE')
         status = row.get('OBS_STATUS', row.get('STATUS',''))
         kind = 'reported'
-        if value == 'NaN' and (status == 'M' or (k == 'EER' and freq == 'D' and status == 'H')):
+        if value == 'NaN' and (status == 'M' or (k in ('EER','POLICY') and freq == 'D' and status == 'H')):
             value = None
         if value in ('',None):
             kind = 'missing'
@@ -196,7 +242,7 @@ def encode_part(db, folder, job, src, stamp, request_url, empty):
     check(db.execute("""SELECT count(*) FROM (SELECT * FROM observations
                      EXCEPT ALL SELECT * FROM read_parquet(?))""",[str(out)]).fetchone()[0] == 0)
     data = out.read_bytes()
-    meta = dict(table=k, flow=intl.TABLES[k][1], codes=codes, source=address(k,selector),
+    meta = dict(table=k, flow=TABLES[k][1], codes=codes, source=address(k,selector),
                 request_url=request_url, empty_codes=sorted(no_rows), rows=count, missing=missing, collected=stamp,
                 released=None, sha256=digest(data))
     buffer = io.BytesIO()
@@ -224,7 +270,7 @@ def batches(jobs, done):
         by_table[key].append(pos)
     groups = []
     for key, positions in by_table.items():
-        cap = {'CPI':1200, 'WEO':2400, 'D':24}.get(key, 1)
+        cap = {'CPI':1200, 'WEO':2400, 'D':24, 'PPI':480, 'ER':850}.get(key, 1)
         batch = []
         count = 0
         for pos in positions:
@@ -243,7 +289,7 @@ def selection(jobs, batch):
     k, selector, _ = jobs[batch[0]]
     if len(batch)==1:
         return k, selector
-    axis = {'CPI':0,'WEO':0,'EER':3}[k]
+    axis = {'CPI':0,'WEO':0,'EER':3,'PPI':0,'ER':0}[k]
     parts = selector.split('.')
     values = []
     for pos in batch:
@@ -275,18 +321,19 @@ def split_response(db, folder, jobs, batch, raw, stamp):
                 for pos,path in paths.items()}
 
 
-def run(limit, output=None):
+def run(limit, output=None, extra=False):
     check(0 <= limit <= 160)
     deadline = time.monotonic() + 80*60
-    remote = ROOT + '/chunks'
+    root = EXTRA_ROOT if extra else ROOT
+    remote = root + '/chunks'
     with tempfile.TemporaryDirectory() as tmp, columns.connect() as db:
         folder = Path(tmp)
-        files = rclone('lsf',ROOT,'--files-only').splitlines()
+        files = rclone('lsf',root,'--files-only').splitlines()
         check(len(files) == 1 and re.fullmatch('[a-f0-9]{64}\\.zip',files[0]))
         path = folder/'inventory.zip'
-        rclone('copyto',ROOT+'/'+files[0],str(path))
+        rclone('copyto',root+'/'+files[0],str(path))
         check(digest(path.read_bytes()) == files[0][:-4])
-        jobs = plan(inventory(path))
+        jobs = extra_plan(inventory(path,EXTRA)) if extra else plan(inventory(path))
         entries = json.loads(rclone('lsjson', remote, '--files-only','--hash'))
         done = storage.index(entries,jobs)
         if done:
@@ -302,7 +349,7 @@ def run(limit, output=None):
         while queue and calls < limit and time.monotonic() < deadline:
             batch = queue.pop(0)
             k, selector = selection(jobs, batch)
-            provider = intl.TABLES[k][0]
+            provider = TABLES[k][0]
             if provider in skipped:
                 continue
             calls += 1
@@ -351,7 +398,7 @@ def run(limit, output=None):
                 w = csv.writer(f)
                 w.writerow('기관 표 대상계열 대상작업 관측행보유계열 완료작업 전체행 결측행 자료없음계열'.split())
                 for k, row in summary.items():
-                    w.writerow([intl.TABLES[k][0],k,*row])
+                    w.writerow([TABLES[k][0],k,*row])
         check(not skipped)
         print('History verified. Requests:',calls,'complete' if len(done)==len(jobs) else 'pending')
 
@@ -360,8 +407,9 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--limit',type=int,default=0)
     parser.add_argument('--output',type=Path)
+    parser.add_argument('--extra',action='store_true')
     args = parser.parse_args()
     try:
-        run(args.limit,args.output)
+        run(args.limit,args.output,args.extra)
     except Exception as error:
         raise SystemExit('SDMX history stopped: ' + type(error).__name__) from None
