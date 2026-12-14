@@ -59,7 +59,24 @@ def url(k, monthly=False):
     return provider_catalog.FLOW[org].split('dataflow/')[0] + 'data/' + flow + '/' + key
 
 
-def bank_pages(k, start):
+class CallLimit(RuntimeError):
+    pass
+
+
+class BankBudget:
+    def __init__(self, limit):
+        self.remaining = limit
+
+    def get(self, address):
+        if self.remaining <= 0:
+            raise CallLimit('BOJ run budget exhausted')
+        self.remaining -= 1
+        time.sleep(4)
+        return provider_catalog.download(address)
+
+
+def bank_pages(k, start, budget=None):
+    budget = budget or BankBudget(16)
     codes = BANK[k].split(',')
     if k == 'FM08':
         groups = [[c for c in codes if c.startswith(prefix)] for prefix in ('FXERD','FXERM')]
@@ -68,19 +85,18 @@ def bank_pages(k, start):
     items = []
     for group in groups:
         if group:
-            items.extend(bank_group(k, start, group))
+            items.extend(bank_group(k, start, group, budget))
     return json.dumps(dict(STATUS=200, PARAMETER=dict(DB=k), NEXTPOSITION=None, RESULTSET=items)).encode()
 
 
-def bank_group(k, start, codes):
+def bank_group(k, start, codes, budget):
     base = url(k).split('&code=')[0] + '&code=' + ','.join(codes)
     base += '&startDate=' + start + '01' if start else ''
     items = []
     position = 1
     limit = len(codes)
     while position <= limit:
-        time.sleep(4)
-        page = json.loads(provider_catalog.download(base + '&startPosition=' + str(position)))
+        page = json.loads(budget.get(base + '&startPosition=' + str(position)))
         check(str(page['STATUS']) == '200' and page['PARAMETER']['DB'] == k)
         check(int(page['PARAMETER']['STARTPOSITION']) == position and page['RESULTSET'])
         items.extend(page['RESULTSET'])
@@ -300,7 +316,13 @@ def update(k, before, loader, start):
     return merge(before, parse(k, loader(k, None)), None)
 
 
-def run(loader=fetch):
+def run(loader=None):
+    if loader is None:
+        budget = BankBudget(16)
+
+        def loader(k, start):
+            return bank_pages(k, start, budget) if k in BANK else fetch(k, start)
+
     with tempfile.TemporaryDirectory() as tmp, columns.connect() as db:
         folder = Path(tmp)
         rclone('mkdir', REMOTE)

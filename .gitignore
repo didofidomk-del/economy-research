@@ -55,6 +55,9 @@ HANDOFF.local.md
 !/combined.py
 !/catalog_db.py
 !/series_keys.py
+!/boj_pilot.py
+!/test_boj_pilot.py
+!/.github/workflows/boj-pilot.yml
 !/test_catalog_db.py
 !/test_combined.py
 !/test_international.py
