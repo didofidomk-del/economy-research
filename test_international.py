@@ -1,0 +1,66 @@
+import importlib.util
+import json
+from pathlib import Path
+import unittest
+from unittest.mock import patch
+
+import international as intl
+
+
+def sample():
+    return dict(STATUS=200, PARAMETER=dict(DB='FM08'), NEXTPOSITION=None,
+                RESULTSET=[dict(SERIES_CODE=code, UNIT='Yen per U.S. Dollar', FREQUENCY='DAILY',
+                                VALUES=dict(SURVEY_DATES=[20010101, 20010102], VALUES=[None, 1]))
+                           for code in intl.BANK['FM08'].split(',')])
+
+
+class International(unittest.TestCase):
+    def test_missing(self):
+        self.assertEqual(intl.parse('FM08', json.dumps(sample()))[0][2:4], (None, 'missing'))
+
+    def test_invalid(self):
+        for change in [lambda d: d.update(NEXTPOSITION=2), lambda d: d['RESULTSET'].pop(),
+                       lambda d: d['RESULTSET'].append(d['RESULTSET'][0]),
+                       lambda d: d['RESULTSET'][0]['VALUES']['VALUES'].pop(),
+                       lambda d: d['RESULTSET'][0].update(UNIT='wrong'),
+                       lambda d: d['RESULTSET'][0]['VALUES'].update(VALUES=[None, float('inf')])]:
+            data = sample()
+            change(data)
+            with self.assertRaises(ValueError):
+                intl.parse('FM08', json.dumps(data))
+
+    def test_outlook(self):
+        record = dict(COUNTRY='AAA', INDICATOR='X', FREQUENCY='A', LATEST_ACTUAL_ANNUAL_DATA='2000',
+                      OBS_VALUE='1')
+        with patch.object(intl, 'records', return_value=[dict(record, TIME_PERIOD=y) for y in ['2000','2001']]):
+            self.assertEqual([r[3] for r in intl.sdmx_rows('WEO', b'')], ['observed','estimate_or_forecast'])
+
+    @unittest.skipUnless(importlib.util.find_spec('duckdb'), 'DuckDB required')
+    def test_versions(self):
+        files = {}
+
+        def storage(action, *args):
+            if action == 'lsf':
+                return '\n'.join(files)
+            if action == 'copyto':
+                src, dst = args[:2]
+                if src.startswith(intl.REMOTE):
+                    Path(dst).write_bytes(files[src.split('/')[-1]])
+                else:
+                    files[dst.split('/')[-1]] = Path(src).read_bytes()
+
+        data = sample()
+        with patch.object(intl, 'rclone', storage), patch.object(intl, 'TABLES', {}), \
+                patch.object(intl, 'BANK', {'FM08': intl.BANK['FM08']}):
+            def collect():
+                intl.run(lambda k: json.dumps(data))
+            collect()
+            collect()
+            self.assertEqual(len(files), 2)
+            data['RESULTSET'][0]['VALUES']['VALUES'][1] = 2
+            collect()
+            self.assertEqual(len(files), 4)
+            data['RESULTSET'][0]['VALUES']['SURVEY_DATES'][0] = 20010103
+            with self.assertRaises(ValueError):
+                collect()
+            self.assertEqual(len(files), 4)

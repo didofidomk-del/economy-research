@@ -51,3 +51,6 @@ HANDOFF.local.md
 !/test_provider_catalog.py
 !/schedule_guard.py
 !/test_schedule_guard.py
+!/international.py
+!/test_international.py
+!/.github/workflows/international.yml
