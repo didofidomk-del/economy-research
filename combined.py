@@ -18,6 +18,15 @@ LABELS = dict(NGDP_RPCH='실질 GDP 성장률', PCPIPCH='연평균 소비자물�
               STRDCLUCON='무담보 익일물 콜금리 평균', STRDCLUCONH='무담보 익일물 콜금리 최고',
               STRDCLUCONL='무담보 익일물 콜금리 최저', STRDCLUCV='무담보 익일물 콜 거래액',
               FXERD01='엔·달러 환율 도쿄 09시', FXERD04='엔·달러 환율 도쿄 17시',
+              FXERD02='엔·달러 환율 장중 최고', FXERD03='엔·달러 환율 장중 최저',
+              FXERD05='엔·달러 중심환율', FXERD06='엔·달러 현물 거래액', FXERD07='엔·달러 스왑 거래액',
+              FXERD31='달러·유로 환율 도쿄 09시', FXERD34='달러·유로 환율 도쿄 17시',
+              FXERD32='달러·유로 환율 장중 최고', FXERD33='달러·유로 환율 장중 최저',
+              FXERD35='달러·유로 현물 거래액', FXERD36='달러·유로 스왑 거래액', FXERD39='엔화 지수',
+              FXERM03='엔·달러 환율 월중 최고', FXERM05='엔·달러 환율 월중 최저',
+              FXERM06='엔·달러 환율 17시 월말', FXERM07='엔·달러 환율 17시 월평균',
+              FXERM08='엔·달러 중심환율 월말', FXERM09='엔·달러 중심환율 월평균',
+              FXERM11='엔·달러 현물 거래액 월평균', FXERM15='엔·달러 스왑 거래액 월평균',
               MAM1YAM2M2MO='M2 평잔 전년동월비', MAM1YAM3M3MO='M3 평잔 전년동월비')
 SECTORS = dict(H='가계·비영리', G='정부', C='전체 비금융', P='민간 비금융', N='비금융기업')
 
@@ -25,7 +34,7 @@ SECTORS = dict(H='가계·비영리', G='정부', C='전체 비금융', P='민�
 def describe(k, code):
     d = code.split('.')
     if k in archive.BANK:
-        return '일본 ' + LABELS[code], '월간' if k == 'MD02' else '일간'
+        return '일본 ' + LABELS[code], '월간' if k == 'MD02' or code.startswith('FXERM') else '일간'
     if k == 'WEO':
         return COUNTRY[d[0]] + ' ' + LABELS[d[1]], '연간'
     if k == 'CPI':
@@ -47,7 +56,8 @@ def observed(k, rows):
         key = '/'.join((org, k, code))
         if key not in result:
             label, mode = describe(k, code)
-            result[key] = dict(org=org, label=label, mode=mode, unit=unit, url=archive.url(k), points={})
+            result[key] = dict(org=org, label=label, mode=mode, unit=unit,
+                               url=archive.url(k, code.startswith('FXERM')), points={})
         line = result[key]
         archive.check(line['unit'] == unit and period not in line['points'])
         line['points'][period] = value
@@ -90,7 +100,9 @@ def refresh(dest):
         parts, tables = archive.restore(db, folder / 'tables', latest)
         for k, rows in tables.items():
             dataset['data'].update(observed(k, rows))
-        archive.check(len(dataset['data']) == 297)
+        expected = archive.BANK['FM08'] if 'monthly_source' in parts['FM08'] else 'FXERD01,FXERD04'
+        archive.check({r[0] for r in tables['FM08']} == set(expected.split(',')))
+        archive.check(len(dataset['data']) == 295 + len(expected.split(',')))
         dataset['archive'] = latest
         dataset['collected'] = min(p['collected'] for p in parts.values())[:10]
         stage = folder / target.name

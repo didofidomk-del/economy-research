@@ -36,7 +36,9 @@ TABLES = {
 }
 WILDCARDS = {'DSR': 'N+P+H', 'EER': 'N+R', 'TC': 'G+N+H+P+C'}
 BANK = {'FM01': 'STRDCLUCON,STRDCLUCONH,STRDCLUCONL,STRDCLUCV',
-        'FM08': 'FXERD01,FXERD04', 'MD02': 'MAM1YAM2M2MO,MAM1YAM3M3MO'}
+        'FM08': ','.join(['FXERD%02d' % n for n in (1,2,3,4,5,6,7,31,32,33,34,35,36,39)]
+                         + ['FXERM%02d' % n for n in (3,5,6,7,8,9,11,15)]),
+        'MD02': 'MAM1YAM2M2MO,MAM1YAM3M3MO'}
 REMOTE = 'economy:international'
 FIELDS = 'series period amount classification unit actual_through'.split()
 
@@ -46,18 +48,53 @@ def check(condition):
         raise ValueError('Unexpected series data')
 
 
-def url(k):
+def url(k, monthly=False):
     if k in BANK:
+        codes = BANK[k]
+        if k == 'FM08':
+            codes = ','.join(c for c in codes.split(',') if c.startswith('FXERM') == monthly)
         return ('https://www.stat-search.boj.or.jp/api/v1/getDataCode?format=json&lang=en&db='
-                + k + '&code=' + BANK[k])
+                + k + '&code=' + codes)
     org, flow, _, key, _ = TABLES[k]
     return provider_catalog.FLOW[org].split('dataflow/')[0] + 'data/' + flow + '/' + key
 
 
+def bank_pages(k, start):
+    codes = BANK[k].split(',')
+    if k == 'FM08':
+        groups = [[c for c in codes if c.startswith(prefix)] for prefix in ('FXERD','FXERM')]
+    else:
+        groups = [codes]
+    items = []
+    for group in groups:
+        if group:
+            items.extend(bank_group(k, start, group))
+    return json.dumps(dict(STATUS=200, PARAMETER=dict(DB=k), NEXTPOSITION=None, RESULTSET=items)).encode()
+
+
+def bank_group(k, start, codes):
+    base = url(k).split('&code=')[0] + '&code=' + ','.join(codes)
+    base += '&startDate=' + start + '01' if start else ''
+    items = []
+    position = 1
+    limit = len(codes)
+    while position <= limit:
+        time.sleep(4)
+        page = json.loads(provider_catalog.download(base + '&startPosition=' + str(position)))
+        check(str(page['STATUS']) == '200' and page['PARAMETER']['DB'] == k)
+        check(int(page['PARAMETER']['STARTPOSITION']) == position and page['RESULTSET'])
+        items.extend(page['RESULTSET'])
+        if page['NEXTPOSITION'] is None:
+            check(len(items) == limit and {item['SERIES_CODE'] for item in items} == set(codes))
+            return items
+        position = int(page['NEXTPOSITION'])
+        check(position == len(items) + 1)
+    raise ValueError('Invalid continuation')
+
+
 def fetch(k, start=None):
     if k in BANK:
-        time.sleep(4)
-        return provider_catalog.download(url(k) + ('&startDate=' + start + '01' if start else ''))
+        return bank_pages(k, start)
     return subprocess.run(['curl.exe' if os.name == 'nt' else 'curl', '-q', '-fsSL',
         '--compressed', '--proto', '=https', '--proto-redir', '=https', '--max-time', '60',
         '--max-filesize', '30000000', '--retry', '1', '-H', 'Accept: text/csv',
@@ -69,11 +106,17 @@ def bank_rows(k, body):
     data = json.loads(body)
     check(str(data['STATUS']) == '200' and data['PARAMETER']['DB'] == k
           and data['NEXTPOSITION'] is None)
-    monthly = k == 'MD02'
     for item in data['RESULTSET']:
         code = item['SERIES_CODE']
+        monthly = k == 'MD02' or code.startswith('FXERM')
         unit = {'MD02': '%', 'FM08': 'Yen per U.S. Dollar',
                 'FM01': '100 million yen' if code == 'STRDCLUCV' else 'percent per annum'}[k]
+        if code in ('FXERD06','FXERD07','FXERD35','FXERD36','FXERM11','FXERM15'):
+            unit = 'Million U.S. Dollars'
+        elif code == 'FXERD39':
+            unit = 'Jan.4.1999=100'
+        elif code.startswith('FXERD3'):
+            unit = 'U.S. Dollar per Euro'
         check(item['UNIT'] == unit and item['FREQUENCY'] == ('MONTHLY' if monthly else 'DAILY'))
         v = item['VALUES']
         for date, value in zip(v['SURVEY_DATES'], v['VALUES'], strict=True):
@@ -174,7 +217,10 @@ def publish(folder, name, data, names):
 
 def filenames(k, part):
     names = [part['file']] if 'file' in part else part['files']
-    check(names and len(names) == len(set(names)) and part['source'] == url(k))
+    allowed = {url(k)}
+    if k == 'FM08':
+        allowed.add(url(k).split('&code=')[0] + '&code=FXERD01,FXERD04')
+    check(names and len(names) == len(set(names)) and part['source'] in allowed)
     for name in names:
         check(re.fullmatch(k + r'-(?:\d{4}-)?[a-f0-9]{64}\.parquet', name))
     return names
@@ -267,7 +313,7 @@ def run(loader=fetch):
         for k in (*TABLES, *BANK):
             print('Checking', k, flush=True)
             old = previous.get(k, {})
-            start = str(now.year - 1) if old.get('full_week') == week else None
+            start = str(now.year - 1) if old.get('full_week') == week and old['source'] == url(k) else None
             rows = update(k, prior.get(k, []), loader, start)
             blocks = []
             for period, group in sorted(partition(rows).items()):
@@ -278,6 +324,8 @@ def run(loader=fetch):
             part = dict(files=blocks, source=url(k), provider='BOJ' if k in BANK else TABLES[k][0],
                         collected=datetime.now(UTC).isoformat(), released=None)
             part['full_week'] = week
+            if k == 'FM08' and 'FXERM' in BANK[k]:
+                part['monthly_source'] = url(k, True)
             parts[k] = part
         for name, data in files.items():
             if name not in names or not (folder / 'baseline' / name).exists():

@@ -97,7 +97,7 @@ examples.forEach((q,i)=>{
  b.onclick=()=>run(q);el("examples").append(b);
 });
 if(db.archive){
- el("stamp").textContent="기본 231계열 · "+db.asof+"　|　국제 65계열 · "+db.collected+" 수집(UTC)　|　공식 연평균 별도 · IMF 추정 및 전망 제외";
+ el("stamp").textContent="기본 231계열 · "+db.asof+"　|　국제 "+(Object.keys(db.data).length-232)+"계열 · "+db.collected+" 수집(UTC)　|　공식 연평균 별도 · IMF 추정 및 전망 제외";
  document.title=document.querySelector("h1").textContent="경제 시계열 통합 조회";
  for(const [name,q] of [
   ["IMF 한국 성장률","IMF 한국 실질 GDP 성장률 2000~2025년"],

@@ -15,6 +15,26 @@ def sample():
 
 
 class International(unittest.TestCase):
+    def setUp(self):
+        bank = patch.dict(intl.BANK, FM08='FXERD01,FXERD04')
+        bank.start()
+        self.addCleanup(bank.stop)
+
+    def test_pages(self):
+        first, last = sample(), sample()
+        first['RESULTSET'] = first['RESULTSET'][:1]
+        last['RESULTSET'] = last['RESULTSET'][1:]
+        first['PARAMETER']['STARTPOSITION'] = 1
+        last['PARAMETER']['STARTPOSITION'] = 2
+        first['NEXTPOSITION'] = 2
+        with patch.object(intl.time, 'sleep'), patch.object(intl.provider_catalog, 'download',
+                side_effect=[json.dumps(first), json.dumps(last)]):
+            self.assertEqual(len(intl.parse('FM08', intl.fetch('FM08'))), 4)
+        first['NEXTPOSITION'] = 1
+        with patch.object(intl.time, 'sleep'), patch.object(intl.provider_catalog, 'download',
+                return_value=json.dumps(first)), self.assertRaises(ValueError):
+            intl.fetch('FM08')
+
     def test_vintage_change(self):
         before = [('s','2001',1,'estimate_or_forecast','%','2000')]
         after = [('s','2001',1,'observed','%','2001')]
