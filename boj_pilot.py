@@ -67,7 +67,8 @@ def collect(freq, agency, codes, budget):
               and int(params['STARTPOSITION']) == position and page['RESULTSET'])
         for item in page['RESULTSET']:
             code = item['SERIES_CODE']
-            check(code in codes and code not in seen and item['FREQUENCY'] == freq and item['UNIT'] == codes[code])
+            check(code in codes and code not in seen and item['FREQUENCY'] == freq
+                  and (item['UNIT'] or None) == (codes[code] or None))
             seen.add(code)
             values = item['VALUES']
             check(values['SURVEY_DATES'])
@@ -79,7 +80,7 @@ def collect(freq, agency, codes, budget):
                 if value is not None:
                     value = float(value)
                     check(math.isfinite(value))
-                rows.append((code, str(date), value, 'missing' if value is None else 'observed', codes[code], None))
+                rows.append((code, str(date), value, 'missing' if value is None else 'observed', codes[code] or None, None))
         if page['NEXTPOSITION'] is None:
             check(seen == set(codes))
             return sorted(rows)

@@ -1,0 +1,42 @@
+import unittest
+
+import boj_queue as q
+
+
+class Queue(unittest.TestCase):
+    def test_order_and_bounds(self):
+        rows = [('A', str(i), 'u', 'MONTHLY', '200001', '202512') for i in range(400)]
+        rows += [('B', 'a', 'u', 'ANNUAL', '2010', '2020'),
+                 ('B', 'b', None, 'ANNUAL', None, None)]
+        jobs = q.split(rows)
+        self.assertEqual(jobs, q.split(reversed(rows)))
+        self.assertEqual(sum(j[-1] for j in jobs), len(rows))
+        self.assertEqual(list(jobs[-1][2]), ['b'])
+        self.assertEqual(jobs[1][1], 'B')
+        for freq, agency, codes, size in jobs:
+            self.assertLessEqual(size, 250)
+            self.assertLessEqual(len(q.pilot.request(agency,codes,250)), q.MAX_URL)
+            if freq == 'MONTHLY':
+                self.assertLessEqual(size*312, q.MAX_POINTS)
+        with self.assertRaises(ValueError):
+            q.split(rows + rows)
+
+    def test_intervals_and_address(self):
+        rows = [('A', 'c%04d'%i + '@_'*7, 'u', 'ANNUAL', '2010', '2021') for i in range(250)]
+        for _, agency, codes, _ in q.split(rows):
+            self.assertLessEqual(len(q.pilot.request(agency,codes,250)), q.MAX_URL)
+        rows = [('A', 'x', 'u', 'DAILY', '19000101', '19991231'),
+                ('A', 'y', 'u', 'DAILY', '20000101', '20200101')]
+        self.assertEqual(len(q.split(rows)), 2)
+
+    def test_existing_work(self):
+        jobs = [('ANNUAL','X',{str(i):'u'},1) for i in range(3)]
+        md5 = 'b'*32
+        name = '000001-' + q.signature(jobs[1]) + '-' + md5 + '-' + 'c'*64 + '.zip'
+        entry = dict(Name=name, Hashes={'md5':md5})
+        self.assertEqual(q.index([entry],jobs), {1:name})
+        for invalid in ([entry,entry],[dict(entry,Hashes={'md5':'bad'})]):
+            with self.assertRaises(ValueError):
+                q.index(invalid,jobs)
+        with self.assertRaises(ValueError):
+            q.index([entry],[jobs[0]]*3)
