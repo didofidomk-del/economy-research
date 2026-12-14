@@ -73,11 +73,22 @@ def report(path, older, newer, before, after):
     categories = {'new': '신규', 'status': '상태 변경', 'revision': '수치 수정'}
     with path.open('w', encoding='utf-8-sig', newline='') as stream:
         out = csv.writer(stream)
-        out.writerow('이전버전UTC 현재버전UTC 표 계열 항목 구분 기간 이전값 현재값 이전상태 현재상태 단위'.split())
+        out.writerow('이전버전UTC 현재버전UTC 표 계열 항목 구분 기간 이전값 현재값 이전상태 현재상태 단위 행수 결측수'.split())
         for k in sorted(after):
+            existing = {r[0] for r in before[k]}
+            added = {}
             for kind, code, period, *values in archive.changes(before[k], after[k]):
+                if code not in existing:
+                    stats = added.setdefault(code, [period, period, 0, 0, values[-1]])
+                    stats[1] = period
+                    stats[2] += 1
+                    stats[3] += int(values[1] is None)
+                    continue
                 out.writerow([older[:14], newer[:14], k, code, describe(k, code)[0],
-                              categories[kind], period, *values])
+                              categories[kind], period, *values, 1, int(values[1] is None)])
+            for code, (start, end, count, missing, unit) in added.items():
+                out.writerow([older[:14], newer[:14], k, code, describe(k, code)[0],
+                              '계열 추가', start + ' ~ ' + end, '', '', '', '', unit, count, missing])
 
 
 def refresh(dest):

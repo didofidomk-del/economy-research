@@ -15,6 +15,15 @@ def sample():
 
 
 class International(unittest.TestCase):
+    def test_key_inventory(self):
+        import series_keys
+        data = b'DATAFLOW,COUNTRY,INDEX_TYPE,COICOP_1999,TYPE_OF_TRANSFORMATION,FREQUENCY\n'
+        for c in (b'KOR', b'USA', b'JPN'):
+            data += b'IMF.STA:CPI(5.0.0),' + c + b',CPI,_T,YOY_PCH_PA_PT,M\n'
+        self.assertEqual(len(series_keys.keys('CPI', data)), 3)
+        with self.assertRaises(ValueError):
+            series_keys.keys('CPI', data + data.splitlines()[-1])
+
     def setUp(self):
         bank = patch.dict(intl.BANK, FM08='FXERD01,FXERD04')
         bank.start()

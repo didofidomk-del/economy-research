@@ -54,6 +54,7 @@ HANDOFF.local.md
 !/international.py
 !/combined.py
 !/catalog_db.py
+!/series_keys.py
 !/test_catalog_db.py
 !/test_combined.py
 !/test_international.py
