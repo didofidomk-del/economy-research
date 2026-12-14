@@ -59,6 +59,8 @@ HANDOFF.local.md
 !/test_flow_inventory.py
 !/.github/workflows/flow-inventory.yml
 !/sdmx_history.py
+!/sdmx_delta.py
+!/test_sdmx_delta.py
 !/test_sdmx_history.py
 !/.github/workflows/sdmx-history.yml
 !/boj_pilot.py

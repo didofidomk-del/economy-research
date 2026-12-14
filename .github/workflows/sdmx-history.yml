@@ -1,6 +1,11 @@
 name: SDMX initial history
 on:
   workflow_dispatch:
+    inputs:
+      check_revisions:
+        description: Compare the first partition of each extension table
+        type: boolean
+        default: false
   workflow_run:
     workflows: ["International series archive"]
     types: [completed]
@@ -28,7 +33,7 @@ jobs:
         with:
           python-version: '3.14'
       - run: "python -m pip install --only-binary=:all: --no-deps duckdb==2.0.1"
-      - run: python -m unittest test_international test_boj_queue test_sdmx_history
+      - run: python -m unittest test_international test_boj_queue test_sdmx_history test_sdmx_delta
       - run: sudo apt-get update -qq && sudo apt-get install -y rclone
       - name: Resume initial history
         env:
@@ -41,5 +46,9 @@ jobs:
           test -n "$CONFIG_B64"
           printf '%s' "$CONFIG_B64" | base64 -d > "$RCLONE_CONFIG"
           unset CONFIG_B64
+          if [ "${{ inputs.check_revisions }}" = "true" ]; then
+            python sdmx_delta.py 0 1 2 3 4 5
+            exit 0
+          fi
           python sdmx_history.py --limit 160
           python sdmx_history.py --extra --limit 80
