@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       check_revisions:
-        description: Compare the first partition of each extension table
+        description: Compare all extension partitions
         type: boolean
         default: false
   workflow_run:
@@ -47,7 +47,7 @@ jobs:
           printf '%s' "$CONFIG_B64" | base64 -d > "$RCLONE_CONFIG"
           unset CONFIG_B64
           if [ "${{ inputs.check_revisions }}" = "true" ]; then
-            python sdmx_delta.py 0 1 2 3 4 5
+            python sdmx_delta.py --all
             exit 0
           fi
           python sdmx_history.py --limit 160

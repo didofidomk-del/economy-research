@@ -72,7 +72,7 @@ def restore(folder, remote, job, base, data, meta):
     return data, parent, len(names), stamp
 
 
-def run(positions):
+def run(positions=None):
     root = h.EXTRA_ROOT
     with tempfile.TemporaryDirectory() as tmp, h.columns.connect() as db:
         folder = Path(tmp)
@@ -82,31 +82,79 @@ def run(positions):
         rclone('copyto',root+'/'+name,str(path))
         check(digest(path.read_bytes())==name[:-4])
         jobs = h.extra_plan(h.inventory(path,h.EXTRA))
-        check(positions and all(0 <= pos < len(jobs) for pos in positions))
+        if positions is not None:
+            check(positions and all(0 <= pos < len(jobs) for pos in positions))
         chunks = root+'/chunks'
         files = h.storage.index(json.loads(rclone('lsjson',chunks,'--files-only','--hash')),jobs)
+        if positions is None:
+            check(len(files)==len(jobs))
+            sweep(db,folder,jobs,chunks,files)
+            return
         for pos in dict.fromkeys(positions):
             with tempfile.TemporaryDirectory(dir=folder) as part:
                 refresh(db,Path(part),jobs[pos],pos,chunks,files[pos])
 
 
+def sweep(db, folder, jobs, chunks, files):
+    cache = folder/'chunks'
+    h.subprocess.run(['rclone','copy',chunks,str(cache),'--transfers','4'],
+                     timeout=600,check=True,capture_output=True)
+    revisions = h.EXTRA_ROOT+'/revisions'
+    rclone('mkdir',revisions)
+    dirs = rclone('lsf',revisions,'--dirs-only').splitlines()
+    check(len(set(dirs))==len(dirs) and all(re.fullmatch('[a-f0-9]{64}/',d) for d in dirs))
+    queue = h.batches(jobs,{})
+    calls = 0
+    totals = [0]*4
+    while queue:
+        batch = queue.pop(0)
+        k, selector = h.selection(jobs,batch)
+        calls += 1
+        print('Checking',k,batch[0],len(batch),flush=True)
+        try:
+            raw = h.fetch(k,selector)
+            parts = h.split_response(db,folder,jobs,batch,raw,datetime.now(UTC).isoformat())
+            del raw
+        except (ValueError,h.subprocess.CalledProcessError) as exc:
+            if len(batch)==1 or getattr(exc,'returncode',63)!=63:
+                raise
+            mid = len(batch)//2
+            queue[:0] = [batch[:mid],batch[mid:]]
+            continue
+        for pos in batch:
+            path = cache/files[pos]
+            exists = path.name[-68:-4]+'/' in dirs
+            values = compare(db,folder,jobs[pos],pos,path,parts.pop(pos),exists)
+            totals = [a+b for a,b in zip(totals,values)]
+    print('Sweep verified',len(files),'requests',calls,'rows, additions, revisions, bytes',*totals)
+
+
 def refresh(db, folder, job, pos, chunks, filename):
     path = folder/filename
     rclone('copyto',chunks+'/'+path.name,str(path))
+    raw = h.fetch(*job[:2])
+    packed = h.pack(db,folder,job,raw,datetime.now(UTC).isoformat())
+    return compare(db,folder,job,pos,path,packed,True)
+
+
+def compare(db, folder, job, pos, path, packed, exists):
     initial, meta = read_rows(db,folder,path,job)
     base = digest(path.read_bytes())
     remote = h.EXTRA_ROOT+'/revisions/'+base
-    rclone('mkdir',remote)
     args = folder, remote, job, base, initial, meta
-    old, parent, count, stamp = restore(*args)
-    raw = h.fetch(*job[:2])
-    packed = h.pack(db,folder,job,raw,datetime.now(UTC).isoformat())
+    if exists:
+        rclone('mkdir',remote)
+        old, parent, count, stamp = restore(*args)
+    else:
+        old, parent, count, stamp = initial, base, 0, meta['collected']
     latest = folder/(digest(packed)+'.zip')
     latest.write_bytes(packed)
     new, info = read_rows(db,folder,latest,job)
     check(info['restricted_codes']==meta.get('restricted_codes',[]))
     blob = build(old,new,parent,info)
     if blob:
+        if not exists:
+            rclone('mkdir',remote)
         codes = set(job[2])-set(info['restricted_codes'])
         check(replay(old,blob,parent,meta['source'],stamp,codes)[0]==new)
         path = folder/f'{count+1:08d}-{digest(blob)}.gz'
@@ -115,11 +163,20 @@ def refresh(db, folder, job, pos, chunks, filename):
         rclone('copyto',str(path),remote+'/'+path.name,'--immutable')
         restored, head, size, _ = restore(*args)
         check(restored==new and head==digest(blob) and size==count+1)
+    revised = sum(old[k]!=new[k] for k in old)
     print(job[0],pos,'verified',len(new),'added',len(new)-len(old),
-          'revised',sum(old[k]!=new[k] for k in old),'bytes',len(blob or b''),flush=True)
+          'revised',revised,'bytes',len(blob or b''),flush=True)
+    return len(new),len(new)-len(old),revised,len(blob or b'')
 
 
 if __name__=='__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('positions',type=int,nargs='+')
-    run(parser.parse_args().positions)
+    parser.add_argument('positions',type=int,nargs='*')
+    parser.add_argument('--all',action='store_true')
+    args = parser.parse_args()
+    if args.all == bool(args.positions):
+        parser.error('Choose positions or --all')
+    try:
+        run(None if args.all else args.positions)
+    except Exception as exc:
+        raise SystemExit('Revision check stopped: '+type(exc).__name__) from None
