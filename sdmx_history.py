@@ -133,7 +133,7 @@ def fetch(k, selector):
         '-H','Accept: '+accept,address(k,selector)],check=True,timeout=140,capture_output=True).stdout
 
 
-def records(k, raw, empty=None):
+def records(k, raw, empty=None, restricted=None):
     if TABLES[k][0] == 'OECD':
         _, flow, dims, *_ = TABLES[k]
         agency, name, version = flow.split(',')
@@ -160,8 +160,13 @@ def records(k, raw, empty=None):
         unit = series.get('UNIT_MEASURE',ds.get('UNIT_MEASURE',''))
         scale = series.get('UNIT_MULT',ds.get('UNIT_MULT',''))
         if TABLES[k][0]=='IMF':
-            check(series.get('SECURITY_CLASSIFICATION', ds.get('SECURITY_CLASSIFICATION')) == 'PUB')
-            check(series.get('ACCESS_SHARING_LEVEL',ds.get('ACCESS_SHARING_LEVEL')) == 'PUBLIC_OPEN')
+            security = series.get('SECURITY_CLASSIFICATION',ds.get('SECURITY_CLASSIFICATION'))
+            access = series.get('ACCESS_SHARING_LEVEL',ds.get('ACCESS_SHARING_LEVEL'))
+            check(security and access)
+            if (security,access) != ('PUB','PUBLIC_OPEN'):
+                check(restricted is not None and code not in restricted)
+                restricted.add(code)
+                continue
             scale = series.get('SCALE','')
             if k == 'WEO':
                 unit = units.get(series.get('INDICATOR'),'')
@@ -183,10 +188,10 @@ def records(k, raw, empty=None):
             yield code, record, unit, scale, cutoff
 
 
-def normalize(k, expected, raw, empty=None):
+def normalize(k, expected, raw, empty=None, restricted=None):
     keys = set(expected)
     seen = set()
-    for code, row, unit, scale, cutoff in records(k,raw,empty):
+    for code, row, unit, scale, cutoff in records(k,raw,empty,restricted):
         period = row['TIME_PERIOD'].replace('-M','-').replace('-Q','Q')
         freq = code.split('.')[{'OECD':1,'IMF':-1,'BIS':0}[TABLES[k][0]]]
         pattern = {'A':r'\d{4}', 'Q':r'\d{4}Q[1-4]', 'M':r'\d{4}-(?:0[1-9]|1[012])',
@@ -212,38 +217,41 @@ def normalize(k, expected, raw, empty=None):
         yield (code,period,value,kind,unit,scale,status,row.get('REFERENCE_PERIOD',row.get('BASE_PER','')),
                cutoff,row.get('DERIVATION_TYPE',''))
     absent = empty if empty is not None else set()
-    check(not (seen & absent) and seen | absent == keys)
+    denied = restricted or set()
+    check(not (seen & absent) and not ((seen | absent) & denied) and seen | absent | denied == keys)
 
 
 def pack(db, folder, job, raw, stamp):
     k, selector, codes = job
     src = folder/'history.csv'
-    empty = set()
+    empty, restricted = set(), set()
     with src.open('w',encoding='utf8',newline='') as f:
         w = csv.writer(f)
         w.writerow(HEADER)
-        w.writerows(normalize(k, codes, raw, empty))
-    return encode_part(db, folder, job, src, stamp, address(k, selector), empty)
+        w.writerows(normalize(k, codes, raw, empty, restricted))
+    return encode_part(db, folder, job, src, stamp, address(k, selector), empty, restricted)
 
 
-def encode_part(db, folder, job, src, stamp, request_url, empty):
+def encode_part(db, folder, job, src, stamp, request_url, empty, restricted):
     k, selector, codes = job
     out = folder/'history.parquet'
     db.execute("""CREATE OR REPLACE TEMP TABLE observations AS
                   SELECT *, amount::DOUBLE AS numeric_value FROM read_csv(?,header=true,all_varchar=true)""",[str(src)])
     count, unique, missing = db.execute("""SELECT count(*), count(distinct (series,period)),
                          count(*)-count(amount) FROM observations""").fetchone()
-    check(count == unique and count > 0)
+    check(count == unique)
     no_rows = set(codes) & empty
+    excluded = set(codes) & restricted
     observed = {r[0] for r in db.execute('SELECT DISTINCT series FROM observations').fetchall()}
-    check(observed == set(codes)-no_rows)
+    check(observed == set(codes)-no_rows-excluded)
     db.execute("""COPY (SELECT * FROM observations ORDER BY series,period)
                   TO ? (FORMAT PARQUET, COMPRESSION ZSTD)""",[str(out)])
     check(db.execute("""SELECT count(*) FROM (SELECT * FROM observations
                      EXCEPT ALL SELECT * FROM read_parquet(?))""",[str(out)]).fetchone()[0] == 0)
     data = out.read_bytes()
     meta = dict(table=k, flow=TABLES[k][1], codes=codes, source=address(k,selector),
-                request_url=request_url, empty_codes=sorted(no_rows), rows=count, missing=missing, collected=stamp,
+                request_url=request_url, empty_codes=sorted(no_rows), restricted_codes=sorted(excluded),
+                rows=count, missing=missing, collected=stamp,
                 released=None, sha256=digest(data))
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer,'w') as z:
@@ -314,10 +322,10 @@ def split_response(db, folder, jobs, batch, raw, stamp):
                        for pos,path in paths.items()}
             for writer in writers.values():
                 writer.writerow(HEADER)
-            empty = set()
-            for row in normalize(k, owners, raw, empty):
+            empty, restricted = set(), set()
+            for row in normalize(k, owners, raw, empty, restricted):
                 writers[owners[row[0]]].writerow(row)
-        return {pos:encode_part(db,folder,jobs[pos],path,stamp,address(k,selector),empty)
+        return {pos:encode_part(db,folder,jobs[pos],path,stamp,address(k,selector),empty,restricted)
                 for pos,path in paths.items()}
 
 
@@ -381,7 +389,7 @@ def run(limit, output=None, extra=False):
             for offset in range(0,len(names),24):
                 filters = [arg for n in names[offset:offset+24] for arg in ('--include',n)]
                 rclone('copy',remote,str(local),'--transfers','4',*filters)
-            summary = defaultdict(lambda:[0]*7)
+            summary = defaultdict(lambda:[0]*8)
             for pos, job in enumerate(jobs):
                 row = summary[job[0]]
                 row[0] += len(job[2])
@@ -389,14 +397,16 @@ def run(limit, output=None, extra=False):
                 if pos in done:
                     meta = verify(local/done[pos],done[pos],job)
                     no_rows = len(meta.get('empty_codes',[]))
-                    row[2] += len(job[2]) - no_rows
+                    excluded = len(meta.get('restricted_codes',[]))
+                    row[2] += len(job[2]) - no_rows - excluded
+                    row[7] += excluded
                     row[6] += no_rows
                     row[3] += 1
                     row[4] += meta['rows']
                     row[5] += meta['missing']
             with output.open('x',encoding='utf-8-sig',newline='') as f:
                 w = csv.writer(f)
-                w.writerow('기관 표 대상계열 대상작업 관측행보유계열 완료작업 전체행 결측행 자료없음계열'.split())
+                w.writerow('기관 표 대상계열 대상작업 관측행보유계열 완료작업 전체행 결측행 자료없음계열 공개제한계열'.split())
                 for k, row in summary.items():
                     w.writerow([TABLES[k][0],k,*row])
         check(not skipped)

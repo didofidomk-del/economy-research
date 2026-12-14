@@ -4,6 +4,17 @@ import flow_inventory as h
 
 
 class Inventory(unittest.TestCase):
+    def test_error_labels_and_rate_limit(self):
+        with patch.object(h.time,'sleep'), patch.object(h.subprocess,'run') as run:
+            for code, status, label in [(22,b'404','HTTP 404'),(63,b'200','응답 크기 상한 초과')]:
+                run.return_value=h.subprocess.CompletedProcess([],code,b'sensitive'+status)
+                with self.assertRaises(h.QueryIssue) as error:
+                    h.fetch('example',True)
+                self.assertEqual(str(error.exception),label)
+            run.return_value=h.subprocess.CompletedProcess([],22,b'429')
+            with self.assertRaises(h.subprocess.CalledProcessError):
+                h.fetch('example',True)
+
     def test_restore_structure_requires_matching_version(self):
         job = ['OECD','',['A','OLD','1'],['A','D','1']]
         other = ['OECD','',['A','NEW','1'],['A','D','1']]

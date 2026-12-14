@@ -123,6 +123,10 @@ def pack(job, dims, raw, stamp):
     return data.getvalue()
 
 
+class QueryIssue(ValueError):
+    """A non-transient response that needs review, without response content."""
+
+
 def fetch(url, csv_format):
     time.sleep(6)
     args = ['curl.exe' if os.name=='nt' else 'curl','-q','-fsSL','--compressed',
@@ -131,8 +135,10 @@ def fetch(url, csv_format):
         args += ['-H','Accept: text/csv']
     result = subprocess.run(args+['--write-out','%{http_code}',url],timeout=100,capture_output=True)
     if result.returncode:
-        if result.returncode == 63 or result.stdout[-3:] in (b'400',b'404',b'410',b'413',b'422'):
-            raise ValueError('Needs a separate query')
+        if result.returncode == 63:
+            raise QueryIssue('응답 크기 상한 초과')
+        if result.stdout[-3:] in (b'400',b'404',b'410',b'413',b'422'):
+            raise QueryIssue('HTTP ' + result.stdout[-3:].decode('ascii'))
         raise subprocess.CalledProcessError(result.returncode,'curl')
     check(result.stdout[-3:]==b'200')
     return result.stdout[:-3]
@@ -184,6 +190,9 @@ def restore_dimensions(folder, remote, name, job):
 
 def report(path, folder, jobs, done, review):
     local = folder/'verified'
+    notes = folder/'reasons'
+    if review:
+        rclone('copy',REMOTE+'/review',str(notes),'--transfers','4')
     names = list(done.values())
     for offset in range(0,len(names),24):
         filters = [arg for n in names[offset:offset+24] for arg in ('--include',n)]
@@ -200,10 +209,15 @@ def report(path, folder, jobs, done, review):
                 count = len(keys)
                 check(meta['job']==job and count==meta['count']==len(set(keys)) and count>0)
         status = '확인' if count else '검토 필요' if pos in review else '대기'
-        rows.append([job[0],*job[2],*job[3],status,count,urls(job)[1]])
+        reason = ''
+        if pos in review:
+            reason = (notes/(str(pos)+'.txt')).read_text(encoding='utf8')
+            if ' · ' not in reason:
+                reason = '이전 검증 오류 ('+reason+')'
+        rows.append([job[0],*job[2],*job[3],status,count,urls(job)[1],reason])
     with path.open('x',encoding='utf-8-sig',newline='') as f:
         w = csv.writer(f)
-        w.writerow('기관 제공자 통계표 버전 구조제공자 구조코드 구조버전 상태 계열수 출처'.split())
+        w.writerow('기관 제공자 통계표 버전 구조제공자 구조코드 구조버전 상태 계열수 출처 검토사유'.split())
         w.writerows(map(catalog.safe,rows))
 
 
@@ -241,16 +255,20 @@ def run(limit, output=None):
             if structure not in cache and structure in previous:
                 prior = previous[structure]
                 cache[structure] = restore_dimensions(folder,remote,done[prior],jobs[prior])
+            stage = '구조 조회'
             try:
                 if structure not in cache:
                     used[org] += 1
                     cache[structure] = catalog.dimensions(fetch(structure,False),dict(zip(FIELDS,job[3])))
+                stage = '계열 조회'
                 used[org] += 1
                 body = fetch(endpoint,True)
+                stage = '계열 검증'
                 pending[pos] = pack(job,cache[structure],body,datetime.now(UTC).isoformat())
             except (ValueError,KeyError,csv.Error,IndexError,TypeError) as error:
                 note = folder/(str(pos)+'.txt')
-                note.write_text(type(error).__name__,encoding='utf8')
+                detail = str(error) if isinstance(error,QueryIssue) else type(error).__name__
+                note.write_text(stage+' · '+detail,encoding='utf8')
                 rclone('copyto',str(note),REMOTE+'/review/'+note.name,'--immutable')
                 review.add(pos)
             except (subprocess.SubprocessError, ET.ParseError):

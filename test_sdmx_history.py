@@ -4,6 +4,21 @@ import sdmx_history as h
 
 
 class History(unittest.TestCase):
+    def test_imf_permission_per_series(self):
+        raw = (b'<r><DataSet SECURITY_CLASSIFICATION="PUB" ACCESS_SHARING_LEVEL="PUBLIC_OPEN">'
+               b'<Series COUNTRY="X" INDICATOR="PPI" TYPE_OF_TRANSFORMATION="IX" FREQUENCY="A">'
+               b'<Obs TIME_PERIOD="2001" OBS_VALUE="1"/></Series>'
+               b'<Series COUNTRY="Y" INDICATOR="PPI" TYPE_OF_TRANSFORMATION="IX" FREQUENCY="A" '
+               b'SECURITY_CLASSIFICATION="OTHER" ACCESS_SHARING_LEVEL="PRIVATE">'
+               b'<Obs TIME_PERIOD="2001" OBS_VALUE="never-parse"/></Series></DataSet></r>')
+        keys=['X.PPI.IX.A','Y.PPI.IX.A']
+        denied=set()
+        rows=list(h.normalize('PPI',keys,raw,set(),denied))
+        self.assertEqual(denied,{keys[1]})
+        self.assertEqual([r[0] for r in rows],[keys[0]])
+        with self.assertRaises(ValueError):
+            list(h.normalize('PPI',keys,raw.replace(b'ACCESS_SHARING_LEVEL="PUBLIC_OPEN"',b''),set(),set()))
+
     def test_extra_partition(self):
         keys = {'POLICY':['D.US','M.US'],'GAP':['Q.US.P.A.A'],'FINMARK':['x'],'MONAGG':['y']}
         for k in ('ER','PPI'):
