@@ -135,6 +135,8 @@ def fetch(url, csv_format):
         args += ['-H','Accept: text/csv']
     result = subprocess.run(args+['--write-out','%{http_code}',url],timeout=100,capture_output=True)
     if result.returncode:
+        if result.returncode == 28 and csv_format:
+            raise QueryIssue('계열 응답 시간 초과')
         if result.returncode == 63:
             raise QueryIssue('응답 크기 상한 초과')
         if result.stdout[-3:] in (b'400',b'404',b'410',b'413',b'422'):
@@ -271,7 +273,9 @@ def run(limit, output=None):
                 note.write_text(stage+' · '+detail,encoding='utf8')
                 rclone('copyto',str(note),REMOTE+'/review/'+note.name,'--immutable')
                 review.add(pos)
-            except (subprocess.SubprocessError, ET.ParseError):
+            except (subprocess.SubprocessError, ET.ParseError) as error:
+                print('Provider paused',org,pos,type(error).__name__,
+                      getattr(error,'returncode',None),flush=True)
                 blocked.add(job[0])
             if len(pending)>=6:
                 storage.flush(folder,remote,jobs,pending,done)

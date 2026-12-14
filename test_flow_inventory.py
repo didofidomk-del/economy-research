@@ -14,6 +14,11 @@ class Inventory(unittest.TestCase):
             run.return_value=h.subprocess.CompletedProcess([],22,b'429')
             with self.assertRaises(h.subprocess.CalledProcessError):
                 h.fetch('example',True)
+            run.return_value=h.subprocess.CompletedProcess([],28,b'000')
+            with self.assertRaisesRegex(h.QueryIssue,'시간 초과'):
+                h.fetch('example',True)
+            with self.assertRaises(h.subprocess.CalledProcessError):
+                h.fetch('example',False)
 
     def test_restore_structure_requires_matching_version(self):
         job = ['OECD','',['A','OLD','1'],['A','D','1']]
