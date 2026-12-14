@@ -13,6 +13,13 @@ function identify(q,data){
  const tagged=[...q.matchAll(/\[([^\]]+)\]/g)].map(m=>m[1]);
  if(tagged.length) return tagged;
  if(Object.hasOwn(data,q)) return [q];
+ const org=text.match(/^(IMF|OECD|BIS|BOJ|일본은행)/)?.[0];
+ if(org){
+  const source=org==="일본은행"?"BOJ":org;
+  const match=Object.keys(data).filter(k=>k.startsWith(source+"/")&&text.includes(clean(data[k].label)));
+  if(match.length===1)return match;
+  fail("기관과 지표를 확인하고 아래 목록에서 계열을 선택하세요.");
+ }
  const exact=Object.keys(data).filter(k=>clean(data[k].label)===text);
  if(exact.length===1)return exact;
  if(/원달러|달러원|USDKRW|KRWUSD/.test(text)){
@@ -87,7 +94,9 @@ function aggregate(s,mode,asof){
 function query(db,q){
  const keys=[...new Set(identify(q.trim(),db.data))];
  if(!keys.length||keys.length>4||keys.some(k=>!Object.hasOwn(db.data,k)))fail("목록에서 1~4개 지표를 선택하세요.");
- const text=q.replace(/\[[^\]]+\]/g,"");
+ let text=q.replace(/\[[^\]]+\]/g,"");
+ for(const key of keys)if(/^(IMF|OECD|BIS|BOJ)\//.test(key))
+  text=clean(text).replace(clean(db.data[key].label),"").replace(clean(key),"");
  const target=/분기/.test(text)?"분기":/월별|월평균|월간/.test(text)?"월간":/연도별|연평균|연간|연별/.test(text)?"연간":null;
  if(keys.length===1&&keys[0]==="731Y001/0000001"&&target==="연간"&&/평균/.test(text))keys[0]="FX_AVG";
  let lines=keys.map(k=>({...db.data[k],key:k}));

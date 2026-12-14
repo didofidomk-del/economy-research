@@ -96,11 +96,25 @@ examples.forEach((q,i)=>{
  const b=document.createElement("button");b.textContent=["원·달러 연평균","한미 물가상승률","미국 장단기 국채","중국·대만 생산자물가"][i];
  b.onclick=()=>run(q);el("examples").append(b);
 });
+if(db.archive){
+ el("stamp").textContent="기본 231계열 · "+db.asof+"　|　국제 65계열 · "+db.collected+" 수집(UTC)　|　공식 연평균 별도 · IMF 추정 및 전망 제외";
+ document.title=document.querySelector("h1").textContent="경제 시계열 통합 조회";
+ for(const [name,q] of [
+  ["IMF 한국 성장률","IMF 한국 실질 GDP 성장률 2000~2025년"],
+  ["OECD 한미일 경기선행지수",["KOR","USA","JPN"].map(c=>"[OECD/CLI/"+c+".M.LI.IX._Z.AA.IX._Z.H]").join(" ")+" 최근 5년"],
+  ["BIS 한국 가계 상환부담","BIS 한국 가계·비영리 원리금상환비율 최근 10년"],
+  ["일본은행 엔·달러","일본은행 일본 엔·달러 환율 도쿄 17시 최근 1년"]
+ ]){
+  const b=document.createElement("button");b.textContent=name;
+  b.onclick=()=>run(q);el("examples").append(b);
+ }
+}
 function list(){
  el("list").replaceChildren();
  for(const [k,s] of Object.entries(db.data)){
   const t=[s.org,s.label,s.mode,s.unit,k].join("　·　");
-  if(clean(t).includes(clean(el("search").value)))el("list").add(new Option(t,k));
+  const terms=s.org==="BOJ"?t+" 일본은행":t;
+  if(el("search").value.trim().split(/\s+/).every(word=>clean(terms).includes(clean(word))))el("list").add(new Option(t,k));
  }
  el("list").selectedIndex=0;
 }

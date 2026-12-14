@@ -14,8 +14,10 @@ class Backup(unittest.TestCase):
     def test_retry_transfer_only(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(backup.os.environ), \
                 patch("backup.backup_code"),patch("backup.time.sleep"),patch("storage_report.report"), \
+                patch("combined.refresh") as combined, \
                 patch("backup.lightweight",side_effect=[RuntimeError(),1]) as sync:
             backup.run(Path(tmp))
+            combined.assert_called_once_with(Path(tmp)/"Reports")
             self.assertEqual(sync.call_count,2)
             with patch("backup.lightweight",side_effect=ValueError()) as invalid:
                 with self.assertRaises(ValueError):

@@ -121,6 +121,11 @@ def run(root):
                     time.sleep(5*(attempt+1))
             print("verified, explorer copied",copied,file=out)
             try:
+                import combined
+                combined.refresh(root / "Reports")
+            except Exception as error:
+                print("Combined explorer incomplete",type(error).__name__,file=out)
+            try:
                 import storage_report
                 storage_report.report(root,REMOTE)
             except Exception as error:
