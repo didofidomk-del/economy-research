@@ -4,6 +4,18 @@ import provider_catalog as c
 
 
 class Catalog(unittest.TestCase):
+    def test_update_year(self):
+        with c.tempfile.TemporaryDirectory() as tmp:
+            target=c.Path(tmp)/"example.zip"
+            with c.zipfile.ZipFile(target,"w") as z:
+                z.writestr("dataflows.csv","header\nOECD,ESTAT,series,1,test,url\n")
+                z.writestr("BOJ-series.csv","header\nFM01,A,a,u,DAILY,1,2,20240101,url\n"
+                           "FM01,B,b,u,DAILY,1,2,20250101,url\n")
+            counts=c.profile(target,target.with_suffix(".csv"),2025)
+            self.assertEqual(sum(counts.values()),3)
+            self.assertEqual(counts["BOJ","FM01","DAILY","2025년 갱신"],1)
+            self.assertEqual(counts["BOJ","FM01","DAILY","과거 갱신"],1)
+
     def test_preserve_agency(self):
         payload=b'<Dataflows><Dataflow agencyID="OTHER" id="A" version="2"><Name>Test</Name></Dataflow></Dataflows>'
         self.assertEqual(list(c.flows("OECD",payload))[0][:4],("OECD","OTHER","A","2"))

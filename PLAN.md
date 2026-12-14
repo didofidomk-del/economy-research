@@ -20,6 +20,8 @@ PC 백업은 Drive의 검증 상태와 집필 자료 해시를 대조하고 최�
 
 ## 최신 집필 자료 검증
 
+2026년 12월 14일 오전 점검에서 당일 수동 운영 실행은 성공했지만 GitHub의 schedule 이벤트 기록이 없었다. 일간 발행 예약은 no_update로 기록됐고 지정 폴더에 당일 PDF가 없었다. 누락 원인은 확인되지 않았다. 수동 실행 결과와 예약 실행 성공을 구분하고, 다음 확장 전에 예약 수집·발행의 누락 탐지와 중복 방지 절차를 검증한다.
+
 [운영 수집 검증](https://github.com/didofidomk-del/economy-research/actions/runs/49083266926)에서 테스트 29건과 Drive 재다운로드 및 PC 백업을 확인했다. 운영 수집 직전에 editorial/economy-status.txt를 pending으로 전환한다. 자료 기준일이 한국 기준 당일이고 환율·금리 차의 마지막 관측이 7일 이내인지 확인한다.
 
 검증 후 economy-latest.txt를 갱신하고 다시 읽어 일치하면 상태 파일에 ready, 버전, 기준일, SHA-256을 기록한다. 집필 전 두 파일의 날짜와 버전 및 해시를 확인하고 저장 직전 상태를 다시 확인한다. 확인 실패 시 이전 원고로 대체하지 않는다. 수집 시작 전 인프라 오류로 상태 변경 자체가 실패하면 당일의 직전 자료가 남을 수 있다.
@@ -194,6 +196,8 @@ PC를 종료하고 Actions에서 수집과 Drive 갱신, ChatGPT 예약에서 �
 ## 7~13. 확장 순서
 
 7단계 첫 목록 조사를 마쳤다. `python provider_catalog.py OUTPUT.zip`은 [IMF](https://data.imf.org/en/Resource-Pages/IMF-API), [OECD](https://sdmx.oecd.org/public/swagger/index.html), [BIS](https://stats.bis.org/api-doc/v2/)의 공개 SDMX 데이터플로 목록과 [일본은행 API 설명서](https://www.stat-search.boj.or.jp/info/api_manual_en.pdf)의 DB별 계열 정보를 파일에 저장한다. 포털과 원제공자를 구분한다. 통계표 수와 시계열 수를 합산하지 않는다. 일본은행에서 동일 코드가 여러 분류 경로에 있으면 단위·주기·기간·갱신일이 같은지 확인한 뒤 한 번만 기록한다.
+
+같은 이름의 CSV에서 포털별 제공기관과 일본은행 DB별 주기·최종 갱신 연도를 요약한다. 최종 갱신이 과거인 계열을 일괄 폐지로 분류하지 않는다. 반대로 당해 갱신 자료도 과거 오류 정정만 반영했을 수 있다.
 
 다음 작업은 통계표별 차원과 국가·빈도·조정 방식 조사, 이용 조건 검토, 종료 계열 분리, 저장량 표본 실험이다. 목록에 등록한 항목은 실제 수치 수집, 정기 갱신, 브리핑 대상 선정과 별도로 관리한다. 정기 작업에 전체 목록 다운로드를 추가하지 않았다.
 

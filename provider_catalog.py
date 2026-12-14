@@ -1,5 +1,8 @@
 """Read public dataflow and series metadata, without fetching observations."""
 from datetime import datetime,UTC
+from collections import Counter
+import io
+import re
 import csv
 import json
 import os
@@ -94,8 +97,40 @@ def build(target,get=download,delay=4):
         return counts
 
 
+def profile(archive,target,year):
+    """Separate portal dataflows from BOJ series and flag activity, never infer retirement."""
+    counts=Counter()
+    with zipfile.ZipFile(archive) as z:
+        with io.TextIOWrapper(z.open("dataflows.csv"),encoding="utf-8-sig") as f:
+            rows=csv.reader(f)
+            next(rows)
+            for portal,agency,*_ in rows:
+                counts[portal,agency.split(".")[0],"통계표","해당 없음"]+=1
+        with io.TextIOWrapper(z.open("BOJ-series.csv"),encoding="utf-8-sig") as f:
+            rows=csv.reader(f)
+            next(rows)
+            for code,key,name,unit,freq,start,end,updated,url in rows:
+                if not re.fullmatch(r"[0-9]{8}",updated):
+                    flag="갱신일 미상"
+                elif int(updated[:4])>year:
+                    flag="날짜 확인 필요"
+                elif int(updated[:4])==year:
+                    flag=f"{year}년 갱신"
+                else:
+                    flag="과거 갱신"
+                counts["BOJ",code,freq,flag]+=1
+    with Path(target).open("x",encoding="utf-8-sig",newline="") as f:
+        w=csv.writer(f)
+        w.writerow(["포털","제공기관 또는 DB","구분·주기","최종 갱신 기준","건수"])
+        for key,n in sorted(counts.items()):
+            w.writerow(safe([*key,n]))
+    return counts
+
+
 if __name__=="__main__":
     import argparse
     parser=argparse.ArgumentParser()
     parser.add_argument("archive",type=Path)
-    build(parser.parse_args().archive)
+    path=parser.parse_args().archive
+    build(path)
+    profile(path,path.with_suffix(".csv"),datetime.now(UTC).year)
