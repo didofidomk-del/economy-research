@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import re
 import tempfile
+import time
 from urllib.parse import quote
 import zipfile
 
@@ -21,7 +22,7 @@ MAX_POINTS = 55000
 MAX_CODES = 250
 
 
-def split(rows):
+def split(rows, spans=None):
     groups = defaultdict(list)
     seen = set()
     for agency, code, unit, freq, first, last in rows:
@@ -33,6 +34,8 @@ def split(rows):
         else:
             lo, hi = pilot.ordinal(freq, first), pilot.ordinal(freq, last)
             check(lo <= hi)
+        if spans is not None:
+            spans[agency, code] = (lo, hi) if not unknown else None
         groups[unknown, agency, freq].append((lo, hi, code, unit))
     check(seen)
     batches = []
@@ -60,7 +63,7 @@ def split(rows):
     return [b[2] for b in sorted(batches, key=lambda b: b[:2])]
 
 
-def catalog(db, folder, pinned=None):
+def catalog(db, folder, pinned=None, spans=None):
     files = rclone('lsf', catalog_db.REMOTE, '--files-only').splitlines()
     name = max(n for n in files if re.fullmatch(catalog_db.PATTERN, n)
                and (not pinned or n[21:-8] == pinned))
@@ -69,7 +72,58 @@ def catalog(db, folder, pinned=None):
     check(digest(path.read_bytes()) == name[21:-8])
     rows = db.execute("""SELECT agency,code,unit,freq,first_date,last_date
                          FROM read_parquet(?) WHERE portal='BOJ'""", [str(path)]).fetchall()
-    return name, split(rows)
+    return name, split(rows, spans)
+
+
+def requests(jobs, done, spans):
+    """Group compatible pending jobs without changing immutable archive IDs."""
+    groups = defaultdict(list)
+    for pos, (freq, agency, codes, _) in enumerate(jobs):
+        if pos not in done:
+            groups[freq, agency].append(pos)
+    batches = []
+    for (freq, agency), positions in groups.items():
+        batch = []
+        codes = {}
+        bounds = []
+        for pos in positions:
+            addition = jobs[pos][2]
+            extra = [spans[agency, c] for c in addition]
+            candidate = codes | addition
+            interval = bounds + extra
+            if batch and (len(candidate) > MAX_CODES or None in interval
+                          or len(pilot.request(agency, candidate, MAX_CODES)) > 5400
+                          or (max(x[1] for x in interval) - min(x[0] for x in interval) + 1)
+                          * len(candidate) > MAX_POINTS):
+                batches.append(batch)
+                batch, codes, bounds = [], {}, []
+            batch.append(pos)
+            codes.update(addition)
+            bounds.extend(extra)
+        batches.append(batch)
+    return sorted(batches)
+
+
+def fetch_batch(db, folder, jobs, batch, budget):
+    freq, agency = jobs[batch[0]][:2]
+    codes = {c: unit for pos in batch for c, unit in jobs[pos][2].items()}
+    rows = pilot.collect(freq, agency, codes, budget)
+    stamp = pilot.datetime.now(pilot.UTC).isoformat()
+    return {pos: pilot.pack_rows(db, folder, jobs[pos],
+                                 [r for r in rows if r[0] in jobs[pos][2]], stamp)
+            for pos in batch}
+
+
+class HistoryBudget(BankBudget):
+    def __init__(self, limit, deadline):
+        super().__init__(limit)
+        self.deadline = deadline
+
+    def get(self, address):
+        if self.remaining <= 0 or time.monotonic() >= self.deadline:
+            raise CallLimit('End of history window')
+        time.sleep(6)
+        return super().get(address)
 
 
 def signature(jobs):
@@ -99,14 +153,27 @@ def verify(folder, remote, name, job):
     return meta
 
 
-def save(folder, remote, pos, job, raw):
-    md5 = hashlib.md5(raw, usedforsecurity=False).hexdigest()
-    name = f'{pos:06d}-{signature(job)}-{md5}-{digest(raw)}.zip'
-    path = folder / 'batch.zip'
-    path.write_bytes(raw)
-    rclone('copyto', str(path), remote + '/' + name, '--immutable')
-    verify(folder, remote, name, job)
-    return name
+def flush(folder, remote, jobs, pending, done):
+    if not pending:
+        return
+    with tempfile.TemporaryDirectory(dir=folder) as tmp:
+        outgoing = Path(tmp) / 'out'
+        incoming = Path(tmp) / 'in'
+        outgoing.mkdir()
+        names = {}
+        for pos, raw in pending.items():
+            check(pos not in done)
+            md5 = hashlib.md5(raw, usedforsecurity=False).hexdigest()
+            name = f'{pos:06d}-{signature(jobs[pos])}-{md5}-{digest(raw)}.zip'
+            (outgoing / name).write_bytes(raw)
+            names[pos] = name
+        rclone('copy', str(outgoing), remote, '--immutable', '--no-traverse', '--transfers', '2')
+        filters = [arg for n in names.values() for arg in ('--include', n)]
+        rclone('copy', remote, str(incoming), '--transfers', '2', *filters)
+        for pos, name in names.items():
+            check((incoming / name).read_bytes() == pending[pos])
+        done.update(names)
+        pending.clear()
 
 
 def report(output, jobs, done):
@@ -126,7 +193,8 @@ def report(output, jobs, done):
 
 
 def run(limit, output=None):
-    check(0 <= limit <= 16)
+    check(0 <= limit <= 96)
+    deadline = time.monotonic() + 38*60
     with tempfile.TemporaryDirectory() as tmp, columns.connect() as db:
         folder = Path(tmp)
         if limit:
@@ -135,7 +203,8 @@ def run(limit, output=None):
         check(len(active) <= 1)
         pinned = active[0].rstrip('/') if active else None
         check(not active or re.fullmatch('[a-f0-9]{64}', pinned))
-        name, jobs = catalog(db, folder, pinned)
+        spans = {}
+        name, jobs = catalog(db, folder, pinned, spans)
         remote = REMOTE + '/' + name[21:-8]
         if limit:
             rclone('mkdir', remote)
@@ -144,19 +213,25 @@ def run(limit, output=None):
         if done:
             last = max(done)
             verify(folder, remote, done[last], jobs[last])
-        budget = BankBudget(limit)
-        for pos, job in enumerate(jobs):
+        budget = HistoryBudget(limit, deadline)
+        batches = requests(jobs, done, spans)
+        pending = {}
+        for batch in batches:
             if not budget.remaining:
                 break
-            if pos in done:
-                continue
             try:
-                raw = pilot.pack(db, folder, job, budget)
+                pending.update(fetch_batch(db, folder, jobs, batch, budget))
             except CallLimit:
                 break
-            done[pos] = save(folder, remote, pos, job, raw)
+            except Exception:
+                flush(folder, remote, jobs, pending, done)
+                raise
+            if len(pending) >= 6:
+                flush(folder, remote, jobs, pending, done)
+        flush(folder, remote, jobs, pending, done)
         if output:
             report(output, jobs, done)
+            print('Remaining batches:', len(requests(jobs, done, spans)))
         print('Queue verified. API requests:', limit-budget.remaining,
               'complete' if len(done) == len(jobs) else 'pending')
 

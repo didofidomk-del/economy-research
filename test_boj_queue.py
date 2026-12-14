@@ -1,9 +1,51 @@
 import unittest
+from unittest.mock import patch
 
 import boj_queue as q
 
 
 class Queue(unittest.TestCase):
+    def test_merge_and_resume(self):
+        spans = {}
+        rows = [('X', str(n).zfill(20), 'u', 'ANNUAL','2000','2020') for n in range(500)]
+        rows += [('X','missing','u','ANNUAL',None,None),('Y','b','u','ANNUAL','2001','2002')]
+        jobs = q.split(rows,spans)
+        batches = q.requests(jobs,{1},spans)
+        self.assertLess(len(batches),len(jobs)-1)
+        self.assertEqual(sorted(i for batch in batches for i in batch),[0,*range(2,len(jobs))])
+        for batch in batches:
+            self.assertEqual(len({jobs[i][:2] for i in batch}),1)
+            codes = [c for i in batch for c in jobs[i][2]]
+            self.assertLessEqual(len(codes),250)
+            if 'missing' in codes:
+                self.assertEqual(codes,['missing'])
+
+    def test_budget_and_deadline(self):
+        with patch.object(q.time,'sleep') as wait, patch.object(q.time,'monotonic',return_value=20), \
+                patch('international.provider_catalog.download',return_value=b'bytes') as download:
+            with self.assertRaises(q.CallLimit):
+                q.HistoryBudget(5,19).get('test')
+            budget = q.HistoryBudget(1,30)
+            self.assertEqual(budget.get('test'),b'bytes')
+            with self.assertRaises(q.CallLimit):
+                budget.get('test')
+            self.assertEqual(download.call_count,1)
+            self.assertEqual(sum(c.args[0] for c in wait.call_args_list),10)
+
+    def test_bad_remote_copy(self):
+        def copy(action, src, dest, *args):
+            if src == 'remote':
+                folder = q.Path(dest)
+                folder.mkdir()
+                (folder / args[-1]).write_bytes(b'corrupt')
+        with q.tempfile.TemporaryDirectory() as tmp, patch.object(q,'rclone',copy):
+            done = {}
+            pending = {0:b'good'}
+            with self.assertRaises(ValueError):
+                q.flush(q.Path(tmp),'remote',[('freq','db',{},0)],pending,done)
+            self.assertFalse(done)
+            self.assertTrue(pending)
+
     def test_order_and_bounds(self):
         rows = [('A', str(i), 'u', 'MONTHLY', '200001', '202512') for i in range(400)]
         rows += [('B', 'a', 'u', 'ANNUAL', '2010', '2020'),

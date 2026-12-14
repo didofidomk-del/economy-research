@@ -92,6 +92,12 @@ def collect(freq, agency, codes, budget):
 def pack(db, folder, job, budget, stamp=None):
     freq, agency, codes, total = job
     rows = collect(freq, agency, codes, budget)
+    return pack_rows(db, folder, job, rows, stamp)
+
+
+def pack_rows(db, folder, job, rows, stamp=None):
+    freq, agency, codes, total = job
+    check({row[0] for row in rows} == set(codes))
     data = encode(db, folder, rows)
     meta = dict(freq=freq, agency=agency, codes=list(codes), source=request(agency, codes, 1),
                 collected=stamp or datetime.now(UTC).isoformat(), released=None, sha256=digest(data),

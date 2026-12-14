@@ -19,7 +19,7 @@ jobs:
         github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
         with:
@@ -43,7 +43,7 @@ jobs:
           printf '%s' "$CONFIG_B64" | base64 -d > "$RCLONE_CONFIG"
           unset CONFIG_B64
           if [ "$TRIGGER" = workflow_dispatch ]; then
-            python boj_queue.py --limit 2
+            python boj_queue.py --limit 4
           else
-            python boj_queue.py --limit 16
+            python boj_queue.py --limit 96
           fi
