@@ -18,6 +18,16 @@ class Queue(unittest.TestCase):
         self.assertEqual(failures,[9])
         self.assertEqual(history,[i for i in range(20) if i!=9])
 
+    def test_two_failures_leave_room_for_unrelated_series(self):
+        saved = {}
+        def collect(batch):
+            if batch[0] < 3:
+                raise ValueError()
+            return {batch[0]:True}
+        failures = q.drain([[n] for n in range(6)],q.BankBudget(6),collect,saved.update)
+        self.assertEqual(failures,[0,1,2])
+        self.assertEqual(set(saved),{4,5})
+
     def test_transport_failure_preserves_completed(self):
         saved = {}
         def collect(batch):

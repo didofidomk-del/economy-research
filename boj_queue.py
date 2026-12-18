@@ -246,14 +246,15 @@ def drain(batches, budget, collect, upload):
                     break
                 except (ValueError, KeyError) as exc:
                     import traceback
-                    frame = traceback.extract_tb(exc.__traceback__)[-1]
+                    frames = traceback.extract_tb(exc.__traceback__)
+                    frame = frames[-2] if frames[-1].name=='check' else frames[-1]
                     print('Validation issue',batch[0],len(batch),type(exc).__name__,
                           frame.name,frame.lineno,flush=True)
                     if len(batch)>1:
                         queue.extendleft([ [i] for i in reversed(batch) ])
                     else:
                         failures.append(batch[0])
-                        if len(failures)==1 and len(queue)>1:
+                        if len(failures)==2 and len(queue)>1:
                             queue.rotate(-(len(queue)//2))
                     if len(failures)>=3:
                         break
