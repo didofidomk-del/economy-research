@@ -52,3 +52,6 @@ jobs:
           fi
           python sdmx_history.py --limit 160
           python sdmx_history.py --extra --limit 80
+          if [ "${{ github.event_name }}" = "workflow_run" ]; then
+            python sdmx_delta.py --all
+          fi
