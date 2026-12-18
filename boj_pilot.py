@@ -74,7 +74,13 @@ def collect(freq, agency, codes, budget):
             check(values['SURVEY_DATES'])
             prev = -1
             for date, value in zip(values['SURVEY_DATES'], values['VALUES'], strict=True):
-                current = ordinal(freq, str(date))
+                try:
+                    current = ordinal(freq, str(date))
+                except ValueError:
+                    print('Period shape',freq,type(date).__name__,len(str(date)),
+                          'digits',str(date).isdigit(),'zero',date in (0,'0'),
+                          'missing',value is None,'length',len(values['SURVEY_DATES']),flush=True)
+                    raise
                 check(current > prev)
                 prev = current
                 if value is not None:
